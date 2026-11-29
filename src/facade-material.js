@@ -110,7 +110,7 @@ export function facadeFragment(grounded) {
           } else if(front) {
             // Give the sign and door to one bay. The others are display windows.
             opening=entry?3.0:5.0;
-            width=entry?2.26:2.17;height=entry?2.36:1.57;sill=entry?.08:.68;
+            width=entry?2.26:2.17;height=entry?2.36:1.57;sill=entry?.35:.68;
           }
         } else if(family>2.5&&family<3.5&&front) {
           opening=level<.5?0.0:4.0;width=1.96;height=level<.5?1.36:1.87;sill=level<.5?.90:.68;
