@@ -100,13 +100,13 @@ export function facadeFragment(grounded) {
           if(level>.5) {
             // Compact upstairs windows fit below the eaves of low two-storey houses.
             // Front and side windows share the same sill and head heights.
-            width=front?1.38:1.08;height=1.06;sill=.69;
+            width=front?1.38:.83;height=1.06;sill=.69;
           } else if(front) {
             opening=0.0;width=1.79;height=1.90;sill=.49;
           }
         } else if(family<2.5) {
           if(level>.5) {
-            width=front?1.48:.98;height=1.21;sill=.94;
+            width=front?1.48:.83;height=1.21;sill=.94;
           } else if(front) {
             // Give the sign and door to one bay. The others are display windows.
             opening=entry?3.0:5.0;
@@ -125,8 +125,8 @@ export function facadeFragment(grounded) {
         // Never squeeze the glazing or let a partial opening cross the eaves.
         float bottom=level*rise+sill,top=bottom+height;
         // Single-storey utility buildings can use their available headroom.
-        float liftCeiling=family>4.5?wallHeight-.40:min(rise-.11,wallHeight-.40);
-        float liftLimit=level<.5 ? max(0.0,liftCeiling-top) : 0.0;
+        float liftRoom=family>4.5?min(.55,wallHeight-.40-top):min(rise-.11,wallHeight-.40)-top;
+        float liftLimit=level<.5 ? max(0.0,liftRoom) : 0.0;
         float columnU=(local.x-middle)/width+.5;
         bool inLayout=width<=stepX-.13 && top+.40<=wallHeight && columnU>=0.0 && columnU<=1.0 &&
           local.y>=bottom && local.y<=top+liftLimit;
