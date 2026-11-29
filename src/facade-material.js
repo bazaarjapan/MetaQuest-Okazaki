@@ -92,14 +92,26 @@ export function facadeFragment(grounded) {
         float stepX=run/columns;
         float column=clamp(floor((local.x-.38)/stepX),0.0,columns-1.0);
         float middle=.38+(column+.5)*stepX;
-        float level=max(0.0,floor(local.y/rise));
+        float level=family>4.5?0.0:max(0.0,floor(local.y/rise));
         float opening=1.0, width=.83, height=1.09, sill=1.08;
         float choice=fract(seed*19.3+column*.618+level*.47);
         bool entry=front&&level<.5&&column==floor(columns*(seed>.50?.34:.67));
-        if(family<1.5&&front) {
-          opening=0.0;width=level<.5?1.79:1.60;height=level<.5?1.90:1.32;sill=level<.5?.49:.86;
-        } else if(family<2.5&&family>1.5&&front) {
-          opening=level<.5?3.0:0.0;width=level<.5?2.35:1.63;height=level<.5?2.42:1.31;sill=level<.5?.35:.94;
+        if(family<1.5) {
+          if(level>.5) {
+            // Compact upstairs windows fit below the eaves of low two-storey houses.
+            // Front and side windows share the same sill and head heights.
+            width=front?1.38:1.08;height=1.06;sill=.69;
+          } else if(front) {
+            opening=0.0;width=1.79;height=1.90;sill=.49;
+          }
+        } else if(family<2.5) {
+          if(level>.5) {
+            width=front?1.48:.98;height=1.21;sill=.94;
+          } else if(front) {
+            // Give the sign and door to one bay. The others are display windows.
+            opening=entry?3.0:5.0;
+            width=entry?2.26:2.17;height=entry?2.36:1.57;sill=entry?.08:.68;
+          }
         } else if(family>2.5&&family<3.5&&front) {
           opening=level<.5?0.0:4.0;width=1.96;height=level<.5?1.36:1.87;sill=level<.5?.90:.68;
         } else if(family>3.5&&family<4.5) {
@@ -112,11 +124,12 @@ export function facadeFragment(grounded) {
         // A narrow wall or an uneven edge may not accommodate the complete module.
         // Never squeeze the glazing or let a partial opening cross the eaves.
         float bottom=level*rise+sill,top=bottom+height;
-        float liftLimit=level<.5 ? max(0.0,min(rise-.11,wallHeight-.40)-top) : 0.0;
+        // Single-storey utility buildings can use their available headroom.
+        float liftCeiling=family>4.5?wallHeight-.40:min(rise-.11,wallHeight-.40);
+        float liftLimit=level<.5 ? max(0.0,liftCeiling-top) : 0.0;
         float columnU=(local.x-middle)/width+.5;
         bool inLayout=width<=stepX-.13 && top+.40<=wallHeight && columnU>=0.0 && columnU<=1.0 &&
           local.y>=bottom && local.y<=top+liftLimit;
-        if (family>4.5 && level>.5) inLayout=false;
         if (!front&&family<1.5&&columns>2.0&&choice<.34) inLayout=false;
         if(inLayout) {
           ${grounded?`vec2 tangent=vec2(cos(vFieldFacade.w),sin(vFieldFacade.w));
