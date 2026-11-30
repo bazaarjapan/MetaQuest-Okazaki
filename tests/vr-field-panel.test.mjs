@@ -48,7 +48,8 @@ function fixture() {
     documentTarget, embedded: true });
   let view = { free: false, regionReady: true };
   const panel = createVRFieldPanel(tracedThree, { camera, controllerHud: hud, vrWorkshop, documentTarget,
-    getViewState: () => view, onAction: (action, details) => calls.push({ action, details }) });
+    getViewState: () => view, onAction: (action, details) => calls.push({ action, details }),
+    onClose: () => { view = { ...view, guideOpen: false }; calls.push("closed"); } });
   hud.setXR(true); panel.update({ xr: true, interactive: true, time: 1000 });
   return { panel, camera, hud, vrWorkshop, workshop, viewport, calls, paintEvents, allocations,
     setState: (next) => { state = { ...state, ...next }; },
@@ -90,6 +91,49 @@ test("current location updates in the existing header and follows the X visibili
   assert.equal(f.camera.children.length, 1);
   f.panel.toggleExpanded(); assert.equal(f.panel.getState().panelCount, 0);
   f.panel.toggleExpanded(); assert.equal(f.panel.getState().panelCount, 1);
+  f.cleanup();
+});
+
+test("the top-right button hides every tab, clears ray targets and reopens through the same toggle", async () => {
+  const f = fixture(), ray = new THREE.Raycaster();
+  for (const [i, tab] of ["observe", "region", "workshop"].entries()) {
+    const time = 2000 + i * 500;
+    f.setView({ guideOpen: tab === "observe" });
+    f.panel.selectTab(tab);
+    f.paintEvents.length = 0;
+    f.panel.update({ xr: true, interactive: true, hovered: "close", time });
+    const layout = f.panel.getState(), [x, y] = f.center("close");
+    assert.ok(x > layout.canvas[0] * .75 && y < layout.actionRects["tab-observe"].y);
+    assert.ok(f.paintEvents.some(event => event.text === "閉じる ×"));
+    ray.set(new THREE.Vector3(), new THREE.Vector3(
+      (x / layout.canvas[0] - .5) * layout.size[0],
+      (.5 - y / layout.canvas[1]) * layout.size[1], layout.position[2]).normalize());
+    for (const handedness of ["left", "right"]) {
+      assert.equal(f.panel.hit(ray, { handedness }).action, "close");
+    }
+    if (tab === "workshop") {
+      assert.equal(await f.panel.activate("pick"), true);
+      assert.equal(f.vrWorkshop.getState().picking, true);
+    }
+    assert.equal(await f.panel.activate("close", { handedness: i === 1 ? "left" : "right" }), true);
+    assert.equal(f.calls.at(-1), "closed");
+    assert.equal(f.vrWorkshop.getState().picking, false);
+    assert.equal(f.vrWorkshop.getState().selected, "creation");
+    assert.equal(f.panel.hit(ray), null);
+    assert.equal(await f.panel.activate("close"), false);
+    f.panel.update({ xr: true, interactive: true, hovered: "close", progress: .3, time: time + 150 });
+    assert.deepEqual(f.panel.getState().actions, []);
+    assert.equal(f.panel.getState().panelCount, 0);
+    assert.equal(f.panel.getReturnState().visible, false);
+    f.panel.toggleExpanded();
+    f.panel.update({ xr: true, interactive: true, time: time + 250 });
+    assert.equal(f.panel.getState().tab, tab);
+    assert.equal(f.panel.getState().panelCount, 1);
+    assert.equal(f.panel.hit(ray).action, "close");
+    assert.equal(f.panel.getState().actionRects.return.enabled, true);
+  }
+  f.panel.update({ exiting: true, time: 4000 });
+  assert.equal(await f.panel.activate("close"), false);
   f.cleanup();
 });
 

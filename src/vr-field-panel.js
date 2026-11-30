@@ -12,6 +12,7 @@ const tabs = [
   { action: "tab-region", tab: "region", label: "広域", x: 448, y: 94, w: 384, h: 76 },
   { action: "tab-workshop", tab: "workshop", label: "作品", x: 856, y: 94, w: 384, h: 76 },
 ];
+const closeButton = Object.freeze({ action: "close", label: "閉じる ×", x: 1040, y: 10, w: 200, h: 76 });
 export const fieldRegionMapRect = Object.freeze({ x: 40, y: 196, w: 922, h: 584 });
 const workshopRect = Object.freeze({ x: 40, y: 186, w: 1184, h: 638.25 });
 const within = (rect, x, y) => x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
@@ -60,7 +61,7 @@ function drawCastleGuide(context) {
 /** One shared texture and mesh own every visible in-headset control. */
 export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   getViewState = () => ({}), onAction = () => {}, drawMap = () => {},
-  documentTarget = globalThis.document } = {}) {
+  onClose = () => {}, documentTarget = globalThis.document } = {}) {
   const canvas = documentTarget.createElement("canvas");
   [canvas.width, canvas.height] = vrFieldPanelLayout.canvas;
   const texture = new THREE.CanvasTexture(canvas);
@@ -114,7 +115,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   }
   function actions() {
     if (!expanded) return [];
-    const view = getViewState(), result = [returnRect()];
+    const view = getViewState(), result = [returnRect(), { ...closeButton, enabled: !exiting }];
     result.push(...tabs.map((entry) => ({ ...entry, enabled: !exiting })));
     if (tab === "observe") {
       const showGuideButton = view.guideOpen || view.guideNear;
@@ -151,6 +152,9 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     }
     return result;
   }
+  function isWorkshopAction(action) {
+    return tab === "workshop" && action !== "close" && action !== "return" && !action.startsWith("tab-");
+  }
   function synchronizeContent(time) {
     controllerHud.setEmbeddedVisible(mesh.visible && expanded && tab === "observe" && !getViewState().guideOpen);
     vrWorkshop.update({ xr: mesh.visible, visible: interactive && expanded && tab === "workshop",
@@ -181,9 +185,11 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     c.textAlign = "left"; c.fillStyle = "white"; c.font = "bold 30px sans-serif";
     c.fillText("岡崎まち フィールドノート", 40, 36, 650);
     c.font = "bold 28px sans-serif"; c.fillStyle = "#b9f1dc";
-    if (view.location) c.fillText(`現在地 · JR岡崎駅から ${view.location}`, 40, 76, 1184);
+    if (view.location) c.fillText(`現在地 · JR岡崎駅から ${view.location}`, 40, 76, 568);
     c.font='18px sans-serif';c.textAlign='right';c.fillStyle='#b4cdd3';
-    c.fillText('出典：PLATEAU・国土地理院（加工）',1224,34,500);
+    c.fillText('出典：PLATEAU・国土地理院（加工）',1016,34,380);
+    c.font = "24px sans-serif"; c.fillStyle = "#b9f1dc";
+    c.fillText("左手の X 短押しで開閉", 1016, 76, 384);
 
     const drawButton = (entry, selected = false) => {
       const active = entry.enabled !== false;
@@ -199,7 +205,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     if (expanded) {
       for (const entry of list) {
         if (entry.tab) drawButton(entry, tab === entry.tab);
-        else if (tab !== "workshop" && entry.action !== "return" && entry.label) drawButton(entry);
+        else if (entry.action !== "return" && !isWorkshopAction(entry.action) && entry.label) drawButton(entry);
       }
       if (tab === "observe") {
         if (showingGuide) drawCastleGuide(c);
@@ -243,8 +249,8 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   function changeExpanded(value) {
     if (disposed) return;
     expanded = Boolean(value);
-    // X hides the entire menu, never resizes it. Keep XR lifecycle separate:
-    // per-frame/progress updates must not make a hidden menu visible again.
+    // Keep menu visibility separate from the session and controller state.
+    if (!expanded) onClose();
     mesh.visible = xrActive && expanded;
     if (!mesh.visible) interactive = false;
     clearFeedback(); synchronizeContent(lastTime); draw(lastTime, true);
@@ -257,9 +263,10 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   function actionAt(x, y, { handedness = "right" } = {}) {
     if (disposed || !mesh.visible || !interactive || exiting) return null;
     const entry = actions().find((entry) => within(entry, x, y) && entry.enabled);
-    if (!entry || tab === "workshop" && !["return", "tab-observe", "tab-region", "tab-workshop"].includes(entry.action) && !isKnownHand(handedness)) return null;
+    if (!entry) return null;
     // Embedded workshop coordinates are validated by its live permission gate.
-    if (tab === "workshop" && !entry.action.startsWith("tab-") && entry.action !== "return") {
+    if (isWorkshopAction(entry.action)) {
+      if (!isKnownHand(handedness)) return null;
       return vrWorkshop.actionAt((x - workshopRect.x) * vrWorkshop.getCanvas().width / workshopRect.w,
         (y - workshopRect.y) * vrWorkshop.getCanvas().height / workshopRect.h);
     }
@@ -277,11 +284,12 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     if (disposed || !mesh.visible || !interactive || exiting) return false;
     const entry = actions().find((entry) => entry.action === action && entry.enabled);
     if (!entry) return false;
+    if (action === "close") { changeExpanded(false); return true; }
     if (action.startsWith("tab-")) {
       const selected = selectTab(entry.tab); if (selected) flash(action, handedness); return selected;
     }
     const generation = feedbackGeneration;
-    if (tab === "workshop" && action !== "return") {
+    if (isWorkshopAction(action)) {
       if (!isKnownHand(handedness)) return false;
       const accepted = await vrWorkshop.activate(action);
       if (accepted) flash(action, handedness, generation);
