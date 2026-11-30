@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import * as THREE from "three";
 import { castleAsset } from "../src/castle-asset.js";
 import { createCastleLandmark, loadCastleModel } from "../src/castle-landmark.js";
-import { castlePosition, castleYaw, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "../src/castle-site.js";
+import { castlePosition, castleYaw, keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "../src/castle-site.js";
 import { viewpoints } from "../src/motion.js";
 
 test("castle replacement masks only the 60 keep triangles in the exact retained PLATEAU tile", async () => {
@@ -16,6 +16,9 @@ test("castle replacement masks only the 60 keep triangles in the exact retained 
   assert.equal(createHash("sha256").update(bytes).digest("hex"), tile.sha256);
   const original = new Uint32Array(bytes.buffer, tile.indexOffset, tile.indices);
   const geometry = new THREE.BufferGeometry();
+  const quantized = new Int16Array(bytes.buffer, 0, tile.vertices * 3);
+  const positions = Float32Array.from(quantized, (value, index) => tile.origin[index % 3] + value * tile.scale);
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setIndex(new THREE.BufferAttribute(original, 1));
   assert.equal(prepareCastlePlaceholder(geometry, { ...tile, sha256: "c".repeat(64) }), false);
   assert.equal(geometry.index.array, original);
@@ -27,6 +30,14 @@ test("castle replacement masks only the 60 keep triangles in the exact retained 
   assert.deepEqual(index.slice(-180), original.slice(start, end));
   setCastlePlaceholderHidden(geometry, true);
   assert.equal(geometry.drawRange.count, index.length - 180);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  const point = new THREE.Vector3(castlePosition[0], 90, castlePosition[2]);
+  const ray = new THREE.Raycaster(point, new THREE.Vector3(0, -1, 0));
+  assert.equal(ray.intersectObject(mesh).length, 0);
+  keepCastleProxyRaycast(mesh);
+  const hit = ray.intersectObject(mesh)[0];
+  assert.ok(Math.abs(hit.point.y - 38.524) < .01);
+  assert.equal(geometry.drawRange.count, index.length - 180, "raycast leaves detailed rendering intact");
   setCastlePlaceholderHidden(geometry, false);
   assert.equal(geometry.drawRange.count, original.length);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), tile.sha256);

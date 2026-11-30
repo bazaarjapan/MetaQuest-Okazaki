@@ -343,6 +343,27 @@ def entrance_canopy(mesh):
     mesh.pipe([roof(i / 12, 0) for i in range(13)], .083, "tile nose", 4)
 
 
+def entrance_steps(mesh):
+    profile = [(9.15, 5.04), (9.94, 5.04)]
+    for step in range(1, 23):
+        y = 9.94 + (step - 1) * .32
+        z = 5.04 * (1 - step / 22)
+        profile.extend(((y, z), (y + .32, z)))
+    profile.append((9.15, 0))
+    count = len(profile)
+    points = [(x, y, z) for x in (-1.51, 1.51) for y, z in profile]
+    faces = [(i, i + count, (i + 1) % count + count, (i + 1) % count) for i in range(count)]
+    faces += [tuple(range(count)), tuple(range(count * 2 - 1, count - 1, -1))]
+    mesh.add(points, faces, "grey granite")
+    for x in (-1.43, 1.43):
+        rail = [(x, 10.1, 5.82), (x, 16.82, .99)]
+        mesh.pipe(rail, .046, "wood edge", 5)
+        for ratio in (0, .29, .59, .89):
+            y = rail[0][1] + ratio * (rail[1][1] - rail[0][1])
+            z = rail[0][2] + ratio * (rail[1][2] - rail[0][2])
+            mesh.box(x, y, z - .90, .075, .075, .90, "wood edge")
+
+
 def add_keep(mesh, rng):
     # Eave outline narrows into the recessed black gallery, with three roof
     # silhouettes. These exterior levels contain five interior floors.
@@ -407,6 +428,7 @@ def add_keep(mesh, rng):
     for x in (-.13, .13):
         mesh.box(x, 9.34, 6.42, .047, .08, .225, "bronze")
     entrance_canopy(mesh)
+    entrance_steps(mesh)
 
 
 def hill(mesh):

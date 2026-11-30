@@ -2,7 +2,7 @@
 
 「見学」→「岡崎城」で、1959年に復興した天守と附櫓・井戸櫓を見学できます。Gemini 4 Carbonで現況写真から屋根、廻縁、格子窓、破風、瓦の特徴を整理し、Blenderで造形しました。屋根の向きと高さは市の立面図を、配置はPLATEAUの平面位置と国土地理院の地形を参照しました。外観の細部と地面をつなぐ斜面には、資料からの推定と造形上の調整を含みます。[岡崎市の北側・西側立面図](https://www.city.okazaki.lg.jp/_res/projects/default_project/_page_/001/002/877/vista0626-.pdf) [岡崎城跡の概要](https://www.city.okazaki.lg.jp/_res/projects/default_project/_page_/001/004/591/okj-02syou01.pdf) [岡崎市観光協会の写真と地図](https://okazaki-kanko.jp/point/2)
 
-岡崎城の詳細モデルは近づいたときに読み込みます。GLBは約2.7 MBで、49,600三角形です。元のPLATEAU形状は読み込み中と遠景に表示します。[Blenderファイル](art/okazaki-castle.blend)
+岡崎城の詳細モデルは近づいたときに読み込みます。GLBは約2.7 MBで、49,900三角形です。元のPLATEAU形状は読み込み中と遠景に表示します。[Blenderファイル](art/okazaki-castle.blend)
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P scripts/build-okazaki-castle.py

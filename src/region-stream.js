@@ -4,7 +4,7 @@ import { applyLiveTerrainHeight } from "./terrain-height.js";
 import { createFieldBuildingMaterial,decorateBuildingGeometry } from "./field-style.js";
 import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terrain-boundary.js";
 import { applyCityGroundMaterial } from './city-surface-map.js';
-import { prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
+import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -318,6 +318,7 @@ export function createRegionStreamer(THREE, parentGroup, {
         : buildingMaterial;
       if(tile.type==='terrain'&&citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,fieldUniform);
       const mesh = new THREE.Mesh(geometry, material);
+      if (castlePlaceholder) keepCastleProxyRaycast(mesh);
       let seam=null;
       if(seamTriangles){
         const seamGeometry=new THREE.BufferGeometry();

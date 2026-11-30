@@ -27,3 +27,20 @@ export function prepareCastlePlaceholder(geometry, tile) {
 export function setCastlePlaceholderHidden(geometry, hidden) {
   geometry.setDrawRange(0, geometry.index.count - (hidden ? castlePlaceholderIndices : 0));
 }
+
+export function keepCastleProxyRaycast(mesh) {
+  const raycast = mesh.raycast;
+  mesh.raycast = function (raycaster, intersections) {
+    const { drawRange, index } = this.geometry;
+    const count = drawRange.count;
+    if (count !== index.count - castlePlaceholderIndices) return raycast.call(this, raycaster, intersections);
+    // Existing camera and retrieval rays use the low-poly building proxy.
+    // Restore the rendering range as soon as the synchronous raycast ends.
+    drawRange.count = index.count;
+    try {
+      return raycast.call(this, raycaster, intersections);
+    } finally {
+      drawRange.count = count;
+    }
+  };
+}
