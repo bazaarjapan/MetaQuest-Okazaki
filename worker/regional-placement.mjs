@@ -4,6 +4,7 @@ import {loadCorePlacement} from './placement-source.mjs';
 import {fail,sha256} from './school-common.mjs';
 import {decodeDemPng} from './dem-png.mjs';
 import {stitchTerrainToCore} from '../src/terrain-boundary.js';
+import {refineHigashiTerrain} from '../src/higashi-terrain.js';
 
 export const REGION_SOURCE_HASHES=Object.freeze({
   'buildings.json':'d7033f6448eafd98b8cf64918a2637d7efc93bcd67f415a5bb48d4429f8b6f87',
@@ -101,7 +102,8 @@ export function createRegionPlacementLoader(binding,{fetchImpl=fetch}={}) {
       const ground=[];
       if(placementIntersects(core.bounds,box))ground.push(core.terrain);
       for(const tile of needed){
-        const mesh=decodeRegionMesh(await checked(tile.file,tile.sha256),tile);
+        const source=decodeRegionMesh(await checked(tile.file,tile.sha256),tile);
+        const mesh=refineHigashiTerrain(tile,source)??source;
         await applyDemHeight(mesh,tile,getDem);stitchTerrainToCore(mesh.positions,core.rim);
         const index=clippedIndex(mesh,box);if(index)ground.push(index);
       }

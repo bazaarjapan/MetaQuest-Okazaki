@@ -6,6 +6,7 @@ import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terra
 import { applyCityGroundMaterial } from './city-surface-map.js';
 import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 import { keepHigashiProxyRaycast, prepareHigashiPlaceholder, setHigashiPlaceholderHidden } from "./higashi-survey.js";
+import { refineHigashiTerrain } from "./higashi-terrain.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -283,8 +284,20 @@ export function createRegionStreamer(THREE, parentGroup, {
       if (castlePlaceholder && castleReplacementVisible) setCastlePlaceholderHidden(geometry, true);
       const higashiPlaceholder = prepareHigashiPlaceholder(geometry, tile);
       if (higashiPlaceholder && higashiReplacementVisible) setHigashiPlaceholderHidden(geometry, higashiPlaceholder, true);
-      let heightStats = null;
+      let heightStats = null, refinedTerrain = null;
       if (tile.type === "terrain" && tile.heightMode === "live-gsi-dem") {
+        refinedTerrain = refineHigashiTerrain(tile, {
+          positions: geometry.attributes.position.array,
+          uv: geometry.attributes.uv.array,
+          indices: geometry.index.array,
+        });
+        if (refinedTerrain) {
+          const { positions, uv, indices } = refinedTerrain;
+          geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+          geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+          geometry.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(positions.length), 3));
+          geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        }
         heightStats = await heightLoader(THREE, geometry, tile, { signal: task.controller.signal, fetchImpl });
         if (!live(task)) return;
       }
@@ -314,7 +327,8 @@ export function createRegionStreamer(THREE, parentGroup, {
       const poolSize = tile.type === "building" ? current.buildings : current.terrain;
       const poolTriangles = tile.type === "building" ? current.buildingTriangles : current.terrainTriangles;
       const poolLimit = tile.type === "building" ? profile.maxResident : terrainMax;
-      if (poolSize >= poolLimit || poolTriangles + tile.triangles + seamTriangles > profile.maxTriangles ||
+      const triangles = geometry.index.array.length / 3 + seamTriangles;
+      if (poolSize >= poolLimit || poolTriangles + triangles > profile.maxTriangles ||
         current.textureBytes + decodedBytes > MAX_TERRAIN_TEXTURE_BYTES)
         throw new Error("Region resident resource budget reached");
       material = tile.type === "terrain"
@@ -342,8 +356,10 @@ export function createRegionStreamer(THREE, parentGroup, {
       if (!live(task)) return;
       parentGroup.add(mesh);
       const geometryBytes = (tile.format === "region-building-v1"
-        ? tile.vertices * 15 + tile.indices * 4 : tile.bytes) + (geometry.attributes.fieldColor?.array.byteLength ?? 0);
-      resident.set(tile.id, { mesh, seam, castlePlaceholder, higashiPlaceholder, type: tile.type, triangles: tile.triangles+seamTriangles,
+        ? tile.vertices * 15 + tile.indices * 4
+        : refinedTerrain ? geometry.attributes.position.count * 32 + geometry.index.array.byteLength : tile.bytes) +
+        (geometry.attributes.fieldColor?.array.byteLength ?? 0);
+      resident.set(tile.id, { mesh, seam, castlePlaceholder, higashiPlaceholder, type: tile.type, triangles,
         bytes: tile.bytes, geometryBytes:geometryBytes+(seamData?.positions.length??0)*4*8/3, textureBytes: decodedBytes });
       if (tile.type === "building") buildingRevision++;
       geometry = map = material = null;

@@ -123,14 +123,16 @@ test("regional destinations fit the VR panel and are gated by map readiness", as
   const rects = f.panel.getState().actionRects;
   const destination = rects["castle-guide"];
   assert.equal(destination.w, 232);
-  assert.equal(destination.h, 110);
+  assert.equal(destination.h, 88);
   assert.ok(destination.y > rects.castle.y + rects.castle.h);
   assert.ok(rects.higashi.y > destination.y + destination.h);
   assert.ok(rects["higashi-river"].y > rects.higashi.y + rects.higashi.h);
-  assert.ok(rects["higashi-river"].y + rects["higashi-river"].h < rects.return.y);
+  assert.ok(rects["higashi-street"].y > rects["higashi-river"].y + rects["higashi-river"].h);
+  assert.ok(rects["higashi-street"].y + rects["higashi-street"].h < rects.return.y);
   assert.equal(f.panel.actionAt(...f.center("castle-guide")), null);
   assert.equal(await f.panel.activate("castle-guide"), false);
   assert.equal(await f.panel.activate("higashi"), false);
+  assert.equal(await f.panel.activate("higashi-street"), false);
   f.setView({ regionReady: true });
   f.panel.update({ hoveredHands: { left: "castle-guide", right: "castle" }, time: 1500 });
   assert.deepEqual(f.panel.getState().hoveredActions, ["castle-guide", "castle"]);
@@ -140,6 +142,8 @@ test("regional destinations fit the VR panel and are gated by map readiness", as
   assert.equal(f.panel.actionAt(...f.center("higashi")), "higashi");
   assert.equal(await f.panel.activate("higashi"), true);
   assert.equal(f.calls.at(-1).action, "higashi");
+  assert.equal(f.panel.actionAt(...f.center("higashi-street")), "higashi-street");
+  assert.equal(await f.panel.activate("higashi-street"), true);
   assert.equal(f.panel.actionAt(...f.center("return")), "return");
   f.cleanup();
 });
