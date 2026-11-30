@@ -65,6 +65,7 @@ export function createSchoolPresence(THREE, { scene, client,
   const group = new THREE.Group(); group.name = "school-presence";
   scene.add(group);
   const actors = new Map();
+  const pickHits = [];
   let context = null, restoreCommit = null, disposed = false, time = 0, motionGraceSeconds = 0;
 
   function remove(id) {
@@ -75,6 +76,23 @@ export function createSchoolPresence(THREE, { scene, client,
 
   function clear() { for (const id of [...actors.keys()]) remove(id); }
   function clearPunches() { for (const actor of actors.values()) actor.avatar.clearPunches(); }
+  function pickAvatar(raycaster) {
+    if (disposed || !group.visible) return null;
+    let id = null, distance = Infinity;
+    for (const actor of actors.values()) {
+      const avatar = actor.avatar.group;
+      if (!avatar.visible) continue;
+      // The current solid batch matches the rendered pose and excludes the
+      // separate wings and nickname sprite. A design edit can replace it.
+      const body = avatar.getObjectByName("avatar-blocks");
+      if (!body?.isInstancedMesh || !body.visible) continue;
+      body.updateWorldMatrix(true, false);
+      const hit = raycaster.intersectObject(body, false, pickHits)[0];
+      if (hit && hit.distance < distance) { id = actor.id; distance = hit.distance; }
+      pickHits.length = 0;
+    }
+    return id === null ? null : { id, distance };
+  }
 
   const incoming = new THREE.Vector3();
   function accept(participant, feet) {
@@ -140,7 +158,7 @@ export function createSchoolPresence(THREE, { scene, client,
   receive(client.getState());
   const unsubscribe = client.subscribe(receive);
 
-  return { group, clearPunches,
+  return { group, clearPunches, pickAvatar,
     playPunch(actorId, targetId, time) {
       if (disposed || !context) return;
       actors.get(actorId)?.avatar.startPunch(time);

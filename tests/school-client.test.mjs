@@ -522,6 +522,9 @@ test("punch uses its own ephemeral subscription and is scoped to a connected roo
   assert.equal(h.client.punch(), false);
   assert.deepEqual(events, []);
   ws.open();
+  assert.equal(h.client.punch(USER.id), false);
+  assert.equal(h.client.punch("-".repeat(36)), false);
+  assert.equal(h.client.punch(null), false);
   assert.equal(h.client.punch(), true);
   assert.equal(h.client.punch(), false);
   assert.deepEqual(ws.sent, [{ type: "punch", restoreCommit: null }]);
@@ -535,8 +538,8 @@ test("punch uses its own ephemeral subscription and is scoped to a connected roo
 
   ws.message({ type: "state", ...snapshot(WORLD, 1), restoreCommit: ASSET });
   h.advance(800);
-  assert.equal(h.client.punch(), true);
-  assert.deepEqual(ws.sent.at(-1), { type: "punch", restoreCommit: ASSET });
+  assert.equal(h.client.punch(OTHER), true);
+  assert.deepEqual(ws.sent.at(-1), { type: "punch", restoreCommit: ASSET, targetId: OTHER });
   ws.message(hit);
   ws.message({ ...hit, restoreCommit: ASSET, targetId: null });
   assert.deepEqual(events.at(-1), { actorId: USER.id, targetId: null });

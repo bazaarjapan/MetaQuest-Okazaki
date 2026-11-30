@@ -4,6 +4,11 @@ export const avatarFlinchCooldownMs = 1300;
 const reach = 2;
 const maxHeight = 1.15;
 const frontCone = Math.cos(55 * Math.PI / 180);
+const avatarIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function validAvatarPunchTargetId(value) {
+  return typeof value === "string" && avatarIdPattern.test(value);
+}
 
 export function avatarPunchDistanceSquared(attacker, target) {
   const [x, y, z] = attacker.position;

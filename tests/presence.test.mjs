@@ -50,6 +50,50 @@ test("yaw interpolation follows shortest arc around +/-pi", () => {
   near(interpolateYaw(0, 1, 2), 1); assert.equal(interpolateYaw(NaN, 1, 1), 0);
 });
 
+test("avatar click selects the frontmost rendered body, including distant peers", () => {
+  const f = fixture();
+  f.set({ participants: [participant("own", { position: [1, 21.65, 7] }),
+    participant("far", { position: [1, 21.65, 3] }), participant("near", { position: [1, 21.65, 5] })] });
+  const ray = new THREE.Raycaster(new THREE.Vector3(1, 21.1, 8), new THREE.Vector3(0, 0, -1));
+  assert.equal(f.presence.pickAvatar(ray), null, "new avatars have not been drawn yet");
+  f.presence.update(.016, new THREE.Vector3(100, 21, 8));
+  assert.ok(f.presence.getState().actors.every(actor => actor.distant));
+  const front = f.presence.pickAvatar(ray);
+  assert.equal(front.id, "near");
+  assert.ok(front.distance > 2.8 && front.distance < 3);
+
+  f.presence.group.position.x = 2;
+  assert.equal(f.presence.pickAvatar(ray), null);
+  ray.ray.origin.x = 3;
+  assert.equal(f.presence.pickAvatar(ray).id, "near", "raycast uses current scene transforms");
+  f.presence.group.children[1].getObjectByName("avatar-blocks").visible = false;
+  assert.equal(f.presence.pickAvatar(ray).id, "far");
+  f.set({ connection: "offline" });
+  assert.equal(f.presence.pickAvatar(ray), null);
+  f.presence.dispose();
+});
+
+test("avatar click leaves visible nameplates and wings out of the hit area", () => {
+  const context = { measureText: () => ({ width: 80 }), clearRect() {}, fillRect() {}, fillText() {} };
+  const f = fixture({ createElement: () => ({ getContext: () => context }) });
+  f.presence.update(.016);
+  const avatar = f.presence.group.children[0];
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(1, 22.16, 8);
+  camera.updateMatrixWorld();
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(), camera);
+  avatar.updateWorldMatrix(true, true);
+  assert.ok(ray.intersectObject(avatar.getObjectByName("school-avatar-nickname"), false).length);
+  assert.equal(f.presence.pickAvatar(ray), null);
+
+  ray.ray.origin.set(1.285, 21.25, 8);
+  const wings = [avatar.getObjectByName("wing-shell-0"), avatar.getObjectByName("wing-shell-1")];
+  assert.ok(ray.intersectObjects(wings, false).length);
+  assert.equal(f.presence.pickAvatar(ray), null);
+  f.presence.dispose();
+});
+
 test("other avatar smooths to latest eye pose; very large teleports snap rather than traversing a classroom", () => {
   const f = fixture();
   assert.equal(f.presence.getState().count, 1); assert.deepEqual(f.presence.getState().actors[0].position, [1, 20, 3]);

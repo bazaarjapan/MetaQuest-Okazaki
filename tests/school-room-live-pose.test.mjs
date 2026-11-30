@@ -117,7 +117,8 @@ test("punch selects the nearest live player in front and applies both cooldowns 
   const before = structuredClone([...f.stored]);
   const writes = f.control.puts.length;
 
-  await send({ targetId: farther.id });
+  await send({ targetId: "-".repeat(36) });
+  await send({ targetId: f.student.id });
   await send({ actorId: behind.id });
   await send({ restoreCommit: "stale" });
   await f.packet(actor, { type: "punch" });
@@ -140,12 +141,42 @@ test("punch selects the nearest live player in front and applies both cooldowns 
   assert.equal(packets().at(-1).targetId, null, "nearby horizontal positions on a different floor are not targeted");
 });
 
+test("aimed punches hit only the requested active peer and never substitute a closer player", async t => {
+  const f = await fixture(t), farther = await f.addStudent(2);
+  const actor = (await f.connect()).socket, closer = (await f.connect(f.teacher)).socket;
+  const target = (await f.connect(farther)).socket;
+  await f.pose(actor, { position: [0, 20, 0], yaw: 0 });
+  await f.pose(closer, { position: [0, 20, -.75], yaw: 0 });
+  await f.pose(target, { position: [0, 20, -1.6], yaw: 0 });
+  const send = targetId => f.packet(actor, { type: "punch", restoreCommit: null, targetId });
+  const lastHit = () => closer.messages.findLast(packet => packet.type === "punch")?.targetId;
+
+  await send(farther.id);
+  assert.equal(lastHit(), farther.id);
+  f.advance(800); await send(farther.id);
+  assert.equal(lastHit(), null, "a target that is still flinching must not be replaced");
+  f.advance(800);
+  await f.pose(target, { position: [0, 20, -2.5], yaw: 0 }, 1);
+  await send(farther.id);
+  assert.equal(lastHit(), null, "a target outside reach must not be replaced");
+
+  f.advance(800);
+  await f.pose(target, { position: [0, 20, -1.6], yaw: 0 }, 2);
+  f.sqlite.prepare("DELETE FROM school_sessions WHERE token_hash=?").run(farther.hash);
+  await send(farther.id);
+  assert.equal(lastHit(), null, "a peer whose session was revoked cannot be hit while its socket still appears open");
+
+  f.advance(800); await send(undefined);
+  assert.equal(lastHit(), f.teacher.id, "an untargeted button or keyboard punch still chooses the closest peer");
+});
+
 test("punch drops revoked actors and stale restore epochs without publishing room errors", async t => {
   const f = await fixture(t), actor = (await f.connect()).socket, peer = (await f.connect(f.teacher)).socket;
   const saved = await f.save();
   assert.equal((await f.restore(saved.id)).status, 200);
   const before = peer.messages.length, actorBefore = actor.messages.length;
   await f.packet(actor, { type: "punch", restoreCommit: null });
+  await f.packet(actor, { type: "punch", restoreCommit: null, targetId: f.teacher.id });
   assert.equal(peer.messages.length, before);
   assert.equal(actor.messages.length, actorBefore);
 

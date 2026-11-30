@@ -299,6 +299,7 @@ const workshop = createWorkshop(THREE, { scene, renderer, domElement: renderer.d
   onChange: () => { renderer.shadowMap.needsUpdate = true; } });
 const hotbar = createHotbar({ workshop, getUser: () => schoolState.user, scene, camera, canvas: renderer.domElement,
   getEnvironment: stlPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getMeshes().filter(mesh=>mesh.userData.regionType==='building')],
+  pickAvatar: (ray) => presence.pickAvatar(ray), onPunch: (targetId) => punch(false, targetId),
   isXR: () => state.xr, isXRPending: () => xrEntering || creative?.getState().suspendedXR, menu: adaptiveUi,
   onActivate: () => {
     if (!activityAllowed || !state.ready || adaptiveUi.getState().mobile || questBrowser ||
@@ -463,11 +464,11 @@ const presence = createSchoolPresence(THREE, { scene, client: schoolClient });
 const vrWorkshop = createVRWorkshop(THREE, { camera, workshop, client: schoolClient,
   embedded: true,
   onShadowChange: () => { renderer.shadowMap.needsUpdate = true; } });
-function punch(inXR) {
+function punch(inXR, targetId) {
   if (!activityAllowed || state.xr !== inXR || xrEntering || xrExitPending || pendingXRView || document.hidden ||
       document.querySelector("dialog[open]") || workshop.isPicking()) return false;
   if (inXR ? vrGuideOpen || vrWorkshop.getState().picking : adaptiveUi.getState().open) return false;
-  return schoolClient.punch();
+  return schoolClient.punch(targetId);
 }
 avatarPunchButton.onclick = mobilePunchButton.onclick = () => punch(false);
 window.addEventListener("keydown", (event) => {

@@ -1,4 +1,4 @@
-import { avatarPunchCooldownMs } from "./avatar-punch.js";
+import { avatarPunchCooldownMs, validAvatarPunchTargetId } from "./avatar-punch.js";
 
 // Identity and room writes go only to the same-origin Worker. Tokens are never
 // persisted in browser storage; the server owns the HttpOnly session cookie.
@@ -538,11 +538,12 @@ export function createSchoolClient(options = {}) {
   }
   function subscribe(listener) { listeners.add(listener); listener(readonlySnapshot({ ...state }), "state"); return () => listeners.delete(listener); }
   function subscribePunch(listener) { punchListeners.add(listener); return () => punchListeners.delete(listener); }
-  function punch() {
+  function punch(targetId = undefined) {
     const time = now();
     if (!state.user || !state.world || state.connection !== "connected" || socket?.readyState !== 1 ||
         time - lastPunchAt < avatarPunchCooldownMs) return false;
-    try { socket.send(JSON.stringify({ type: "punch", restoreCommit: state.restoreCommit })); }
+    if (targetId !== undefined && (!validAvatarPunchTargetId(targetId) || targetId === state.user.id)) return false;
+    try { socket.send(JSON.stringify({ type: "punch", restoreCommit: state.restoreCommit, targetId })); }
     catch { return false; }
     lastPunchAt = time;
     return true;
