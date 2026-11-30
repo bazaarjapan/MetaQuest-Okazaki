@@ -1391,6 +1391,7 @@ vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   drawMap: (context, rect) => {
     if (regionManifest) drawRegionMap(context, rect, regionManifest, userPosition(), stationPosition);
   },
+  onClose: () => { vrGuideOpen = false; },
   onAction: (action, { x, y, rect }) => {
     if (action === "return") return returnTo2D();
     if (action === "punch") return punch(true);
@@ -1432,7 +1433,8 @@ for (let i = 0; i < 2; i++) {
     updateControllerPointer(controller, source, hit, performance.now());
     if (hit) {
       if (hit.action) {
-        if (vrFieldPanel.getState().tab === "workshop" && !hit.action.startsWith("tab-") && hit.action !== "return") setFree(false);
+        if (vrFieldPanel.getState().tab === "workshop" && !hit.action.startsWith("tab-") &&
+            hit.action !== "return" && hit.action !== "close") setFree(false);
         Promise.resolve(vrFieldPanel.activate(hit.action, { x: hit.x, y: hit.y,
           handedness: hand })).then(accepted => {
             if (accepted) acceptedControllerSelection(controller, source, session);
@@ -1495,10 +1497,7 @@ function xrMove(dt, now, viewerTransform) {
   const action = updateExitHold(exitHold, { pressed: Boolean(leftSource?.gamepad.buttons[4]?.pressed),
     available: Boolean(leftSource), now });
   vrReturnButton.update({ progress: action.progress });
-  if (action.toggleGuide) {
-    vrGuideOpen = false;
-    vrFieldPanel.toggleExpanded();
-  }
+  if (action.toggleGuide) vrFieldPanel.toggleExpanded();
   if (action.exit) { returnTo2D(); return; }
   if (!activityAllowed) return; // Always retain the emergency X-hold exit.
   // Three.js refreshes controller.visible from the current XR target-ray pose.
