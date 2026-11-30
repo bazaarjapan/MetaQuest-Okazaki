@@ -238,6 +238,20 @@ test("held STL gestures reject changed draft, cancelled input, blocked UI and po
   f.control.dispose();
 });
 
+test("creative right-click carries the press target through release instead of turning it into placement", () => {
+  let aimed = "peer";
+  const clicks = [];
+  const f = fixture({ getPointerContext: (_, { start = false } = {}) =>
+    ({ mode: "place", token: "draft", targetId: start ? aimed : undefined }),
+    onFlightClick: (_, target) => clicks.push(target) });
+  f.enable();
+  f.canvas.emit("pointerdown", { pointerType: "mouse", button: 2, pointerId: 7, clientX: 100, clientY: 100 });
+  aimed = null;
+  f.win.emit("pointerup", { pointerId: 7, button: 2, clientX: 100, clientY: 100 });
+  assert.deepEqual(clicks, ["peer"]);
+  f.control.dispose();
+});
+
 test("held STL flight defers a click for placement but never places a drag or cancelled gesture", () => {
   let placements=0; const f=fixture({getPointerContext:()=>({mode:"place",token:"draft"}),onFlightClick:()=>placements++});f.enable();f.key("KeyZ");
   const down=()=>f.canvas.emit("pointerdown",{pointerType:"mouse",button:2,pointerId:7,clientX:100,clientY:100});

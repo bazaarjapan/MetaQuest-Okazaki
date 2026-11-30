@@ -5,6 +5,7 @@ import { readAssetModel } from "./school-assets.mjs";
 import { loadRegionalPlacement } from "./regional-placement.mjs";
 import { CLASSROOM_ID, managesWorld } from "./classroom-id.mjs";
 import { validAvatarMotion } from "../src/avatar-motion.js";
+import { avatarFlinchCooldownMs, avatarPunchCooldownMs, avatarPunchDistanceSquared, validAvatarPunchTargetId } from "../src/avatar-punch.js";
 import { stlFinish, stlSurface, validSTLFinish, validSTLSurface } from "../src/stl-appearance.js";
 import { validSTLColor, stlColor, validExhibitText } from "../src/workshop-presentation.js";
 import { sharedObjectOverlap } from "../src/workshop-access.js";
@@ -126,7 +127,8 @@ export class SchoolRoom {
     if (this.sessions.size >= capacity) await this.pruneExpired();
     const previous = [...this.sessions].filter(([, attachment]) => attachment.userId === caller.session.id);
     if (this.sessions.size - previous.length >= capacity) fail(409, "room_full");
-    const savedPose = await this.identityPose(caller.session.id, caller.membership.pose_json, previous[0]?.[1]);
+    const replaced = previous[0]?.[1];
+    const savedPose = await this.identityPose(caller.session.id, caller.membership.pose_json, replaced);
     // Preserve the old connection if durable pose storage is unavailable. Each
     // member has one small record, never a history or an 8Hz world-state rewrite.
     await this.persistLivePose(caller.session.id, savedPose);
@@ -135,6 +137,7 @@ export class SchoolRoom {
     const attachment = { userId: caller.session.id, sessionHash: caller.context.sessionHash,
       expiresAt: caller.session.expires_at, avatar: publicAvatar(caller.session), avatarJson: caller.session.avatar_json,
       pose: { position: [...savedPose.position], yaw: savedPose.yaw }, poseRestoreCommit: this.poseRestoreCommit(), lastSeq: -1,
+      lastPunchAt: replaced?.lastPunchAt ?? -1e15, lastFlinchAt: replaced?.lastFlinchAt ?? -1e15,
       lastPoseAt: -1e15, lastEditAt: -1e15, lastPingAt: -1e15, lastSeenAt: this.now(), rateWindowAt: this.now(), rateCount: 0 };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
@@ -228,6 +231,48 @@ export class SchoolRoom {
   alarm() { return this.serial(async () => { await this.recoverRestore(); await this.pruneExpired(); this.broadcastPresence(); await this.scheduleAlarm(); }); }
   webSocketClose(socket) { return this.serial(() => { if (this.sessions.has(socket)) { this.remove(socket, 1000, "disconnected"); this.broadcastPresence(); } }); }
   webSocketError(socket) { return this.serial(() => { this.remove(socket, 1011, "connection error"); this.broadcastPresence(); }); }
+  async punch(socket, attachment, restoreCommit, requestedTargetId) {
+    const time = this.now(), commit = this.poseRestoreCommit();
+    if (restoreCommit !== commit || (attachment.poseRestoreCommit ?? null) !== commit ||
+        time - (attachment.lastPunchAt ?? -Infinity) < avatarPunchCooldownMs) return;
+    attachment.lastPunchAt = time;
+    socket.serializeAttachment(attachment);
+
+    let nearest = null, distance = Infinity;
+    const now = Math.floor(time / 1000);
+    for (const entry of this.sessions) {
+      const [peer, target] = entry;
+      if ((requestedTargetId !== undefined && target.userId !== requestedTargetId) ||
+          target.userId === attachment.userId || peer.readyState !== 1 || target.expiresAt <= now ||
+          time - target.lastSeenAt > 60000 || (target.poseRestoreCommit ?? null) !== commit) continue;
+      const candidate = avatarPunchDistanceSquared(attachment.pose, target.pose);
+      if (candidate >= distance) continue;
+      nearest = entry;
+      distance = candidate;
+    }
+
+    let targetId = null;
+    if (nearest) {
+      const [peer, target] = nearest;
+      if (time - (target.lastFlinchAt ?? -Infinity) >= avatarFlinchCooldownMs) {
+        let authenticated = true;
+        if (requestedTargetId !== undefined) {
+          // A tab can still be visible briefly after its account is signed out.
+          // Confirm the clicked peer has a current membership before a hit.
+          const authorized = await authorizeRoomSession(this.env.DB, this.state.worldId, target.sessionHash, now)
+            .catch(error => { if (error instanceof SchoolError) return null; throw error; });
+          authenticated = authorized?.session.id === target.userId;
+        }
+        if (socket.readyState !== 1) return;
+        if (authenticated && peer.readyState === 1) {
+          target.lastFlinchAt = time;
+          peer.serializeAttachment(target);
+          targetId = target.userId;
+        }
+      }
+    }
+    this.broadcast({ type: "punch", restoreCommit: commit, actorId: attachment.userId, targetId });
+  }
   async webSocketMessage(socket, data) {
     let preparation;
     await this.serial(async () => {
@@ -243,6 +288,11 @@ export class SchoolRoom {
         if (typeof data !== "string" || new TextEncoder().encode(data).length > LIMITS.messageBytes) fail(413, "message_too_large");
         try { value = JSON.parse(data); } catch { fail(400, "invalid_message"); }
         if (!value || typeof value !== "object" || Array.isArray(value)) fail(400, "invalid_message");
+        if (value.type === "punch") {
+          const targeted = Object.hasOwn(value, "targetId");
+          if (!Object.hasOwn(value, "restoreCommit") || Object.keys(value).length !== (targeted ? 3 : 2) ||
+              (targeted && (!validAvatarPunchTargetId(value.targetId) || value.targetId === attachment.userId))) return;
+        }
         await this.recoverRestore();
         const now = Math.floor(this.now() / 1000);
         let authorization;
@@ -258,6 +308,7 @@ export class SchoolRoom {
           socket.serializeAttachment(attachment);
           this.broadcastPresence();
         }
+        if (value.type === "punch") { await this.punch(socket, attachment, value.restoreCommit, value.targetId); return; }
         if (value.type === "ping") {
           const pingAt = this.now();
           if (!Number.isFinite(pingAt)) fail(429, "ping_rate_limit");
@@ -324,6 +375,7 @@ export class SchoolRoom {
         }
         await this.commitEdit(socket,value,session,world,fingerprint);
       } catch (error) {
+        if (value?.type === "punch") return;
         try { socket.send(JSON.stringify({ type: "error", error: error instanceof SchoolError ? error.code : "internal_error",
           ...(validId(value?.requestId) ? { requestId: value.requestId } : {}), revision: this.state?.revision ?? 0 })); } catch { /* closed */ }
       }

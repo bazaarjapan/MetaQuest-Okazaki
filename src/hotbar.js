@@ -16,7 +16,9 @@ export function placementScaleFactor(event, scale) {
   return Math.max(lower,Math.min(upper,desired));
 }
 
-export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvironment, getObstacles = () => [], isXR, isXRPending = () => false, menu, isLooking = () => false, isCreative = () => true, onActivate = () => {} }) {
+export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvironment, getObstacles = () => [],
+  isXR, isXRPending = () => false, menu, isLooking = () => false, isCreative = () => true,
+  onActivate = () => {}, pickAvatar = () => null, onPunch = () => {} }) {
   const root = document.createElement("div"); root.id = "stl-hotbar"; root.setAttribute("aria-label", "自分のSTL 10枠");
   const hint = document.createElement("div"); hint.id = "hotbar-hint"; hint.setAttribute("role", "status");
   const crosshair = document.createElement("div"); crosshair.id = "placement-crosshair"; crosshair.textContent = "+";
@@ -32,7 +34,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   footprint.name = "placement-footprint"; footprint.visible = false; scene.add(footprint);
   let active = -1, pending = false, aiming = false, lastPreview = -Infinity, previousIdentity = null;
   let pointerKnown = false, renderSignature = "", queuedWheel = null;
-  let retrievalHold = null, rightClick = null, consumeLeftClick = false, placementFailure = null;
+  let retrievalHold = null, rightClick = null, avatarClick = null, consumeLeftClick = false, placementFailure = null;
   let previewToken = null, previewFootprint = false;
   const actions = document.createElement("dialog"); actions.id = "hotbar-actions";
   actions.setAttribute("aria-label", "設置した作品の操作");
@@ -82,7 +84,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   stashButton.onclick = () => stash();
   heldControls.append(heldHelp, stashButton); canvas.parentElement.append(heldControls);
   const identityToken = () => { const s=currentState(); return `${s.userId}:${s.worldId}:${s.canEdit}`; };
-  const cancelGestures = () => { retrievalHold=null; rightClick=null; };
+  const cancelGestures = () => { retrievalHold=null; rightClick=null; avatarClick=null; };
   const currentState = () => workshop.getState();
   const locked = () => document.pointerLockElement === canvas;
   const blocked = () => isXR() || isXRPending() || document.hidden || menu.getState().open || Boolean(document.querySelector("dialog[open]")) || currentState().picking;
@@ -133,14 +135,30 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     const obstacle = ray.intersectObjects(workshop.group.children.filter(mesh=>!mesh.userData.isDraft), false)[0];
     return hit && (!obstacle || obstacle.distance >= hit.distance-.05) ? hit : null;
   }
-  function pointerContext() {
+  function avatarHit(event) {
+    if (!cast(event)) return null;
+    const avatar = pickAvatar(ray);
+    if (!avatar) return null;
+    // Only a solid surface in front of the avatar owns the click. The model
+    // in the player's hand and its transparent preview are excluded.
+    const far = ray.far;
+    ray.far = avatar.distance - .05;
+    const solids = [...(getEnvironment().terrainMeshes ?? []), ...getObstacles(),
+      ...workshop.group.children.filter(mesh => mesh.userData.creationId && !mesh.userData.isDraft)];
+    const obstruction = ray.intersectObjects(solids.filter(mesh => mesh.visible), false)[0];
+    ray.far = far;
+    return obstruction?.distance < avatar.distance - .05 ? null : avatar;
+  }
+  function pointerContext(event, { start = false } = {}) {
     const state = currentState();
     if (!aiming || !state.current || state.current.committed || !state.canEdit) return null;
     const token = draftToken(state);
     if (pending || state.busy || blocked()) return {mode:"blocked",token};
     // Gesture routing depends on the button, not terrain. Do not raycast the
     // entire city on every look event; place() validates the actual hit afresh.
-    return {mode:"place",token};
+    const context = {mode:"place",token};
+    if (start) context.targetId = avatarHit(event)?.id ?? null;
+    return context;
   }
   function ownHit(event) {
     if (!cast(event)) return null;
@@ -297,8 +315,18 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
       dimensions + (result.valid ? (compactHints() ? "配置できます · 「STL作品」から配置" : "配置できます · 右クリックで置く · ホイールでサイズ変更") : currentState().message));
     return result.valid;
   }
-  async function place(event) {
-    if (blocked() || !currentState().canEdit || !aiming || pending || !preview(event)) return;
+  async function place(event, targetId = null) {
+    const state = currentState();
+    if (blocked() || !state.canEdit || state.busy || !aiming || pending || isLooking()) return;
+    if (event?.pointerType === "mouse" && event.button === 2) {
+      const avatar = avatarHit(event);
+      if (targetId) {
+        if (avatar?.id === targetId) onPunch(targetId);
+        return;
+      }
+      if (avatar) return;
+    }
+    if (!preview(event)) return;
     pending = true;
     placementFailure=null;
     report("配置を保存中… · 確定するまでSTLを保持します");
@@ -313,7 +341,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   }
   canvas.addEventListener("pointermove", event => {
     if (!locked()) cast(event);
-    for (const gesture of [retrievalHold,rightClick]) {
+    for (const gesture of [retrievalHold,rightClick,avatarClick]) {
       if (!gesture || event.pointerId!==gesture.pointerId) continue;
       gesture.distance += locked() ? Math.hypot(event.movementX??0,event.movementY??0) : 0;
       if ((event.buttons & gesture.buttons)===0 || gesture.distance>5 ||
@@ -326,25 +354,42 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     if (blocked() || pending || currentState().busy || event.pointerType !== "mouse" || !currentState().canEdit || isLooking()) return;
     const gesture={pointerId:event.pointerId,x:event.clientX,y:event.clientY,distance:0,identity:identityToken()};
     if (event.button===0) {
+      const avatar = !event.ctrlKey && !event.altKey && !event.metaKey && avatarHit(event);
+      if (avatar) {
+        avatarClick = { ...gesture, buttons:1, targetId:avatar.id, start:performance.now() };
+        consumeLeftClick=true;
+        event.preventDefault?.(); event.stopImmediatePropagation?.();
+        return;
+      }
       const target=ownHit(event); if(!target) return;
       retrievalHold={...gesture,buttons:1,targetId:target.id,start:performance.now(),checked:-Infinity};
       consumeLeftClick=true;
       report("回収中 0% · 左ボタンを押し続けてください（0.8秒）");
       event.preventDefault?.(); event.stopImmediatePropagation?.();
-    } else if(event.button===2 && (!isCreative() || locked()) && pointerContext()?.mode==="place") {
+    } else if(event.button===2 && (!isCreative() || locked())) {
+      const context = pointerContext(event, { start:true });
+      if (context?.mode !== "place") return;
       // Creative cursor gestures are routed by creative-controls. Orbit/locked
       // input uses the same release-only rule here, with a fresh ground check.
-      rightClick={...gesture,buttons:2,token:draftToken(currentState())};
+      rightClick={...gesture,buttons:2,token:context.token,targetId:context.targetId};
       event.preventDefault?.();
     }
   },true);
   window.addEventListener("pointerup",event=>{
     if(event.button===0 && retrievalHold?.pointerId===event.pointerId) retrievalHold=null;
+    if (event.button === 0 && avatarClick?.pointerId === event.pointerId) {
+      const gesture = avatarClick;
+      avatarClick = null;
+      if (!blocked() && !pending && !currentState().busy && !isLooking() && gesture.identity === identityToken() &&
+          performance.now() - gesture.start < 800 && Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y) <= 5 &&
+          avatarHit(event)?.id === gesture.targetId) onPunch(gesture.targetId);
+      return;
+    }
     const gesture=rightClick;
     if(!gesture || event.pointerId!==gesture.pointerId || event.button!==2) return;
     rightClick=null;
     if(!blocked() && gesture.identity===identityToken() && gesture.token===draftToken(currentState()) &&
-      Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<=5) void place(event);
+      Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<=5) void place(event,gesture.targetId);
   });
   canvas.addEventListener("click",event=>{
     if(!consumeLeftClick) return;

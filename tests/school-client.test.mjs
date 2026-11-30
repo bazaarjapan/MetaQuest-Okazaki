@@ -511,6 +511,47 @@ test("a socket with no initial snapshot closes with a browser-valid code and rec
   assert.equal(h.timers.size, 0); h.client.destroy();
 });
 
+test("punch uses its own ephemeral subscription and is scoped to a connected room and restore epoch", async () => {
+  const h = harness(), events = [];
+  const unsubscribe = h.client.subscribePunch(event => events.push(event));
+  assert.equal(h.client.punch(), false);
+  await h.authenticate(); await h.client.openWorld(WORLD);
+  const ws = h.sockets[0];
+  const hit = { type: "punch", restoreCommit: null, actorId: USER.id, targetId: OTHER };
+  ws.message(hit);
+  assert.equal(h.client.punch(), false);
+  assert.deepEqual(events, []);
+  ws.open();
+  assert.equal(h.client.punch(USER.id), false);
+  assert.equal(h.client.punch("-".repeat(36)), false);
+  assert.equal(h.client.punch(null), false);
+  assert.equal(h.client.punch(), true);
+  assert.equal(h.client.punch(), false);
+  assert.deepEqual(ws.sent, [{ type: "punch", restoreCommit: null }]);
+  const snapshotBefore = h.client.getState();
+  ws.message(hit);
+  ws.message({ ...hit, targetId: "invalid-id" });
+  ws.message({ ...hit, targetId: USER.id });
+  assert.deepEqual(events, [{ actorId: USER.id, targetId: OTHER }]);
+  assert.ok(Object.isFrozen(events[0]));
+  assert.deepEqual(h.client.getState(), snapshotBefore);
+
+  ws.message({ type: "state", ...snapshot(WORLD, 1), restoreCommit: ASSET });
+  h.advance(800);
+  assert.equal(h.client.punch(OTHER), true);
+  assert.deepEqual(ws.sent.at(-1), { type: "punch", restoreCommit: ASSET, targetId: OTHER });
+  ws.message(hit);
+  ws.message({ ...hit, restoreCommit: ASSET, targetId: null });
+  assert.deepEqual(events.at(-1), { actorId: USER.id, targetId: null });
+  assert.equal(events.length, 2);
+  unsubscribe();
+  ws.message({ ...hit, restoreCommit: ASSET });
+  h.client.leaveWorld();
+  assert.equal(h.client.punch(), false);
+  ws.message({ ...hit, restoreCommit: ASSET });
+  assert.equal(events.length, 2); h.client.destroy();
+});
+
 test("a recovered membership read cannot reschedule a room abandoned by its listener", async () => {
   const h = harness(); await h.join();
   h.client.subscribe((state, event) => {

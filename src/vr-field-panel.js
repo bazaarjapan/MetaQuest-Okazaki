@@ -118,16 +118,21 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     result.push(...tabs.map((entry) => ({ ...entry, enabled: !exiting })));
     if (tab === "observe") {
       const showGuideButton = view.guideOpen || view.guideNear;
+      const showPunchButton = view.punchEnabled && !view.guideOpen;
+      const sideActions = Number(Boolean(showGuideButton)) + Number(Boolean(showPunchButton));
+      const width = sideActions === 2 ? 384 : sideActions === 1 ? 580 : 1184;
       result.push(
         ...[["overview", "上空", 40], ["east", "東側", 448], ["west", "西側", 856]]
           .map(([action, label, x]) => ({ action, label, x, y: 198, w: 384, h: 110, enabled: !exiting })),
         { action: "free", label: view.guideOpen ? "移動を再開" : `自由移動 ${view.free ? "ON" : "OFF"}`, x: 40, y: 330,
-          w: showGuideButton ? 580 : 1184, h: 96, enabled: !exiting });
+          w: width, h: 96, enabled: !exiting });
       if (showGuideButton) result.push({
         action: view.guideOpen ? "castle-guide-close" : "castle-guide-talk",
         label: view.guideOpen ? "案内を閉じる" : "案内役と話す",
-        x: 644, y: 330, w: 580, h: 96, enabled: !exiting,
+        x: 40 + width + 24, y: 330, w: width, h: 96, enabled: !exiting,
       });
+      if (showPunchButton) result.push({ action: "punch", label: "パンチ",
+        x: 40 + (showGuideButton ? 2 : 1) * (width + 24), y: 330, w: width, h: 96, enabled: !exiting });
     }
     if (tab === "region") result.push(
       { action: "map", ...fieldRegionMapRect, enabled: Boolean(view.regionReady && !exiting) },
@@ -161,6 +166,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
       horizontal: Number(view.horizontalSpeed ?? 0).toFixed(1), vertical: Number(view.verticalSpeed ?? 0).toFixed(1),
       regionReady: view.regionReady, mapSecond: tab === "region" ? Math.floor(time / 1000) : 0,
       guideNear: tab === "observe" && Boolean(view.guideNear), showingGuide,
+      punchEnabled: tab === "observe" && Boolean(view.punchEnabled),
       hud: tab === "observe" && !showingGuide ? hud.renderCount : 0,
       workshop: tab === "workshop" ? workshop.redraws : 0 });
     if (!force && (key === lastKey || time - lastDraw < 1000 / vrFieldPanelLayout.maxRefreshHz)) return;

@@ -104,6 +104,88 @@ function assertPose(actual, expected) {
   assert.deepEqual(actual.position, expected.position); assert.equal(actual.yaw, expected.yaw);
 }
 
+test("punch selects the nearest live player in front and applies both cooldowns without writing world data", async t => {
+  const f = await fixture(t), behind = await f.addStudent(2), farther = await f.addStudent(3);
+  const actor = (await f.connect()).socket, target = (await f.connect(f.teacher)).socket;
+  const back = (await f.connect(behind)).socket, other = (await f.connect(farther)).socket;
+  await f.pose(actor, { position: [0, 20, 0], yaw: 0 });
+  await f.pose(target, { position: [0, 20, -1], yaw: 0 });
+  await f.pose(back, { position: [0, 20, .25], yaw: 0 });
+  await f.pose(other, { position: [0, 20, -1.75], yaw: 0 });
+  const packets = () => target.messages.filter(packet => packet.type === "punch");
+  const send = value => f.packet(actor, { type: "punch", restoreCommit: null, ...value });
+  const before = structuredClone([...f.stored]);
+  const writes = f.control.puts.length;
+
+  await send({ targetId: "-".repeat(36) });
+  await send({ targetId: f.student.id });
+  await send({ actorId: behind.id });
+  await send({ restoreCommit: "stale" });
+  await f.packet(actor, { type: "punch" });
+  assert.deepEqual(packets(), []);
+  assert.notEqual(actor.messages.at(-1)?.type, "error");
+
+  await send(); await send();
+  assert.deepEqual(packets(), [{ type: "punch", restoreCommit: null, actorId: f.student.id, targetId: f.teacher.id }]);
+  f.advance(800); await send();
+  assert.equal(packets().length, 2);
+  assert.equal(packets().at(-1).targetId, null, "nearest still flinching; farther player is not struck through them");
+  f.advance(800); await send();
+  assert.equal(packets().at(-1).targetId, f.teacher.id);
+  assert.equal(f.control.puts.length, writes);
+  assert.deepEqual([...f.stored], before);
+
+  f.advance(800);
+  await f.pose(actor, { position: [0, 21.4, 0], yaw: 0 }, 1);
+  await send();
+  assert.equal(packets().at(-1).targetId, null, "nearby horizontal positions on a different floor are not targeted");
+});
+
+test("aimed punches hit only the requested active peer and never substitute a closer player", async t => {
+  const f = await fixture(t), farther = await f.addStudent(2);
+  const actor = (await f.connect()).socket, closer = (await f.connect(f.teacher)).socket;
+  const target = (await f.connect(farther)).socket;
+  await f.pose(actor, { position: [0, 20, 0], yaw: 0 });
+  await f.pose(closer, { position: [0, 20, -.75], yaw: 0 });
+  await f.pose(target, { position: [0, 20, -1.6], yaw: 0 });
+  const send = targetId => f.packet(actor, { type: "punch", restoreCommit: null, targetId });
+  const lastHit = () => closer.messages.findLast(packet => packet.type === "punch")?.targetId;
+
+  await send(farther.id);
+  assert.equal(lastHit(), farther.id);
+  f.advance(800); await send(farther.id);
+  assert.equal(lastHit(), null, "a target that is still flinching must not be replaced");
+  f.advance(800);
+  await f.pose(target, { position: [0, 20, -2.5], yaw: 0 }, 1);
+  await send(farther.id);
+  assert.equal(lastHit(), null, "a target outside reach must not be replaced");
+
+  f.advance(800);
+  await f.pose(target, { position: [0, 20, -1.6], yaw: 0 }, 2);
+  f.sqlite.prepare("DELETE FROM school_sessions WHERE token_hash=?").run(farther.hash);
+  await send(farther.id);
+  assert.equal(lastHit(), null, "a peer whose session was revoked cannot be hit while its socket still appears open");
+
+  f.advance(800); await send(undefined);
+  assert.equal(lastHit(), f.teacher.id, "an untargeted button or keyboard punch still chooses the closest peer");
+});
+
+test("punch drops revoked actors and stale restore epochs without publishing room errors", async t => {
+  const f = await fixture(t), actor = (await f.connect()).socket, peer = (await f.connect(f.teacher)).socket;
+  const saved = await f.save();
+  assert.equal((await f.restore(saved.id)).status, 200);
+  const before = peer.messages.length, actorBefore = actor.messages.length;
+  await f.packet(actor, { type: "punch", restoreCommit: null });
+  await f.packet(actor, { type: "punch", restoreCommit: null, targetId: f.teacher.id });
+  assert.equal(peer.messages.length, before);
+  assert.equal(actor.messages.length, actorBefore);
+
+  f.sqlite.prepare("DELETE FROM school_sessions WHERE token_hash=?").run(f.student.hash);
+  await f.packet(actor, { type: "punch", restoreCommit: f.room().poseRestoreCommit() });
+  assert.equal(actor.closeCode, 1008);
+  assert.ok(!peer.messages.slice(before).some(packet => packet.type === "punch"));
+});
+
 test("joining a class uses bounded reads and excludes revoked, removed and unnamed participants", async t => {
   const f = await fixture(t), students = [f.student];
   for (let i = 2; i <= 20; i++) students.push(await f.addStudent(i));

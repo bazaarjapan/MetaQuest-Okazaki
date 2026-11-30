@@ -37,6 +37,8 @@ function harness() {
   const document=Object.assign(new Node(),{createElement:()=>new Node(),querySelector:()=>null,pointerLockElement:null});
   canvas.focus=()=>{document.activeElement=canvas;};
   const window=new Node();
+  let aimedAvatar = null;
+  const punches = [];
   let xr=false, xrPending=false, picking=false, calls=0, now=0, removals=0, commits=0, current=null, canEdit=true, ground=[], obstacles=[], menuOpen=false, looking=false, adjustments=0, moves=0, activations=0, busy=false;
   const object={id:"object",assetId:"asset",editable:true,committed:true};
   const workshop={group:{children:[{userData:{creationId:"object"}}]},
@@ -48,13 +50,18 @@ function harness() {
     async commitSelected(){commits++;return true;},
     selectObject(){return true;},cancelDraft(){current=null;return true;},async retrieveSelected(){removals++;return true;}};
   class Raycaster extends THREE.Raycaster {
-    intersectObjects(objects) { return objects.length ? [{object:objects[0],distance:objects[0].distance??1,point:new THREE.Vector3()}] : []; }
+    intersectObjects(objects) {
+      return objects.map(object => ({ object, distance: object.distance ?? 1, point: new THREE.Vector3() }))
+        .filter(hit => hit.distance >= this.near && hit.distance <= this.far)
+        .sort((a, b) => a.distance - b.distance);
+    }
   }
   const context=vm.createContext({THREE:{...THREE,Raycaster},document,window,setTimeout,clearTimeout,performance:{now:()=>now}});
   const factory=vm.runInContext(source+"\ncreateHotbar",context);
   const hotbar=factory({workshop,getUser(){return null;},camera:new THREE.PerspectiveCamera(),canvas,
-    scene:new THREE.Scene(),getEnvironment:()=>({terrainMeshes:ground}),getObstacles:()=>obstacles,isXR:()=>xr,isXRPending:()=>xrPending,isLooking:()=>looking,menu:{getState:()=>({open:menuOpen})},onActivate:()=>activations++});
-  return {hotbar,canvas,window,workshop,document,setGround:value=>{ground=value;},setObstacles:value=>{obstacles=value;},setEditable:value=>{canEdit=value;},
+    scene:new THREE.Scene(),getEnvironment:()=>({terrainMeshes:ground}),getObstacles:()=>obstacles,isXR:()=>xr,isXRPending:()=>xrPending,isLooking:()=>looking,menu:{getState:()=>({open:menuOpen})},onActivate:()=>activations++,
+    pickAvatar: () => aimedAvatar, onPunch: id => punches.push(id)});
+  return {hotbar,canvas,window,workshop,document,punches,setAvatar:value=>{aimedAvatar=value;},setGround:value=>{ground=value;},setObstacles:value=>{obstacles=value;},setEditable:value=>{canEdit=value;},
     async selectDraft(){hotbar.update(0);canvas.parentElement.children[0].children[1].onclick();await new Promise(setImmediate);},
     setMenu:value=>{menuOpen=value;},setPicking:value=>{picking=value;},setXRPending:value=>{xrPending=value;},setLooking:value=>{looking=value;},get adjustments(){return adjustments;},get moves(){return moves;},get commits(){return commits;},
     setBusy:value=>{busy=value;},get activations(){return activations;},
@@ -294,4 +301,28 @@ test("held STL aims through city buildings but still requires terrain and respec
   h.setXR(true);assert.equal(h.hotbar.pointerContext(event).mode,"blocked");
   h.setXR(false);h.setEditable(false);assert.equal(h.hotbar.pointerContext(event),null);
   h.setEditable(true);h.workshop.group.children=[];await h.hotbar.place(event);assert.equal(h.commits,1);
+});
+
+test("an avatar owns a short click and cannot turn into an STL placement if the target moves", async () => {
+  const h = harness(); await h.selectDraft();
+  h.document.pointerLockElement = h.canvas;
+  h.setGround([{ distance: 8, visible: true }]);
+  h.workshop.group.children = [];
+  const avatar = { id: "peer", distance: 2 };
+  const event = button => ({ button, pointerId: 1, pointerType: "mouse", clientX: 400, clientY: 300 });
+  const down = button => h.canvas.events.pointerdown(event(button));
+  const up = button => h.window.events.pointerup(event(button));
+  h.setAvatar(avatar); down(2); h.setAvatar(null); up(2);
+  assert.equal(h.commits, 0);
+  assert.deepEqual(h.punches, []);
+  h.setAvatar(avatar); down(0); up(0);
+  h.setAvatar(avatar); down(2); up(2);
+  assert.deepEqual(h.punches, ["peer", "peer"]);
+  assert.equal(h.commits, 0);
+  h.setObstacles([{ distance: 1, visible: true }]);
+  down(0); up(0);
+  assert.equal(h.punches.length, 2);
+  h.setAvatar(null); down(2); up(2);
+  await new Promise(setImmediate);
+  assert.equal(h.commits, 1);
 });

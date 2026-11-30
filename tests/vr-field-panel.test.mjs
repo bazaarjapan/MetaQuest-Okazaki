@@ -157,6 +157,23 @@ test("regional destinations fit the VR panel and are gated by map readiness", as
   f.cleanup();
 });
 
+test("the VR punch target shares the observation row without overlapping the guide or movement", async () => {
+  const f = fixture();
+  assert.equal(f.panel.getState().actionRects.punch, undefined);
+  f.setView({ punchEnabled: true, guideNear: true });
+  f.panel.update({ time: 1200 });
+  const rects = f.panel.getState().actionRects;
+  const guide = rects["castle-guide-talk"];
+  assert.ok(rects.free.x + rects.free.w < guide.x);
+  assert.ok(guide.x + guide.w < rects.punch.x);
+  assert.equal(f.panel.actionAt(...f.center("punch")), "punch");
+  assert.equal(await f.panel.activate("punch", { x: rects.punch.x + 10, y: rects.punch.y + 10 }), true);
+  assert.equal(f.calls.at(-1).action, "punch");
+  f.setView({ guideOpen: true });
+  assert.equal(f.panel.getState().actionRects.punch, undefined);
+  f.cleanup();
+});
+
 test("the observe tab offers nearby conversation and replaces only the controller HUD with the guide", async () => {
   const f = fixture(), { panel } = f;
   assert.equal(panel.getState().actionRects["castle-guide-talk"], undefined);

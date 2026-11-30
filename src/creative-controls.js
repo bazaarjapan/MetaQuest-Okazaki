@@ -283,13 +283,13 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   }
   function flightMouseDown(event) {
     if (event.pointerType !== "mouse" || event.button!==2 || disposed || mode!=="creative" || xr || suspendedXR || locked() || mouseDrag) return;
-    const context = getPointerContext(event);
+    const context = getPointerContext(event, { start: true });
     if(context?.mode==="blocked") return;
     onPointerActivate(event);
     if(!active() || inputBlocked(event)) return;
     if (![event.clientX,event.clientY].every(Number.isFinite)) return;
     mouseDrag = {id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,dragged:false,
-      intent:"look",canPlace:context?.mode==="place",token:context?.token,button:event.button};
+      intent:"look",canPlace:context?.mode==="place",token:context?.token,targetId:context?.targetId,button:event.button};
     // Right-button gestures produce contextmenu, not click. Do not swallow the next left click.
     suppressPointerClick = event.button===0;
     try { domElement.setPointerCapture?.(event.pointerId); } catch { /* Window-up fallback below. */ }
@@ -316,8 +316,9 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
       Math.hypot(event.clientX-mouseDrag.startX,event.clientY-mouseDrag.startY) <= 5 &&
       active() && !locked() && !inputBlocked(event) &&
       mouseDrag.canPlace && context?.mode==="place" && context.token===mouseDrag.token;
+    const targetId = mouseDrag.targetId;
     stopMouseDrag({preserveClick:true});
-    if (click) onFlightClick(event);
+    if (click) onFlightClick(event, targetId);
   }
   const canTouchLook = (event) => !disposed && mode === "creative" && !enabled &&
     !xr && !suspendedXR && !documentTarget?.hidden && !inputBlocked(event);

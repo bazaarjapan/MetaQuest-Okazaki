@@ -56,6 +56,8 @@
           <button id="ground-pick-cancel" type="button" aria-describedby="ground-pick-hint">編集に戻る</button>
         </div>
         <div id="rocket-hint" hidden>Z長押し：ロケット · X：停止</div>
+        <button id="avatar-punch" type="button" aria-keyshortcuts="J" hidden>パンチ <kbd aria-hidden="true">J</kbd></button>
+        <p id="avatar-punch-feedback" role="status" hidden></p>
         <button id="castle-guide-talk" type="button" aria-haspopup="dialog" hidden>岡崎ガイドと話す</button>
         <dialog id="castle-guide-dialog" aria-labelledby="castle-guide-title">
           <form method="dialog">
@@ -224,6 +226,7 @@
       <button data-mobile-panel="settings" aria-controls="control-panel" aria-expanded="false">設定</button>
       <button id="mobile-flight" aria-pressed="false" disabled>移動 OFF</button>
       <button id="mobile-avatar-view" type="button" disabled>一人称</button>
+      <button id="mobile-avatar-punch" type="button" hidden>パンチ</button>
     </nav>
     <footer>
       <span
@@ -378,6 +381,7 @@
           <summary>PCで移動・見回す</summary>
           <dl data-help-mode="creative">
             <dt>移動を始める</dt><dd>街の画面をクリックし、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で前後左右へ。マウスを動かすと見回せます。</dd>
+            <dt>パンチ</dt><dd>近くのアバターを左クリックするか、向いて <kbd>J</kbd> を押します。STLを持っているときは、右クリックでもアバターを狙うとパンチ、地面を狙うと配置になります。</dd>
             <dt>飛ぶ・降りる</dt><dd><kbd>Space</kbd> で上昇、<kbd>Shift</kbd> で下降。<kbd>Z</kbd> 長押しでロケット、<kbd>X</kbd> で空中停止。</dd>
             <dt>メニューを開く</dt><dd><kbd>Esc</kbd> で移動を止めてメニューへ。<kbd>F5</kbd> で一人称と三人称を切り替えます。</dd>
           </dl>
@@ -391,6 +395,7 @@
           <summary>画面のスティックで移動する</summary>
           <dl>
             <dt>移動を始める</dt><dd>画面下の「移動」をオンにすると、左右のスティックが出ます。</dd>
+            <dt>パンチ</dt><dd>近くのアバターを向いて、画面の「パンチ」をタップします。</dd>
             <dt>街を歩く・飛ぶ</dt><dd>左は上下・旋回、右は前後・左右です。少し倒すとゆっくり動き、指を離すと止まります。</dd>
           </dl>
           <a href="/manual/#mobile" target="_blank" rel="noopener">タッチ操作の手順 ↗</a>
@@ -400,6 +405,7 @@
           <dl>
             <dt>VRを始める</dt><dd>2D画面でログインして「QuestでVRを見る」を選びます。狭い画面では「設定」から開けます。</dd>
             <dt>移動・停止</dt><dd>左スティックは上下・旋回、右は前後・左右。Bボタンで停止・再開します。</dd>
+            <dt>パンチ</dt><dd>近くのアバターを向き、見学パネルの「パンチ」をコントローラーで選びます。</dd>
             <dt>2D画面に戻る</dt><dd>中央パネルの「2Dに戻る」をトリガーで選ぶか、Xボタンを1.5秒長押しします。</dd>
           </dl>
           <p>先生の指示と機器の利用条件に従い、周囲を片付けてから使いましょう。気分が悪くなったらすぐに外してください。</p>
