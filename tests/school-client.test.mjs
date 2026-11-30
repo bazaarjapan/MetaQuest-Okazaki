@@ -564,6 +564,53 @@ test("a recovered membership read cannot reschedule a room abandoned by its list
   assert.equal(h.client.getState().error, null);
   assert.equal(h.timers.size, 0); h.client.destroy();
 });
+test("chat settles only its matching sender echo and does not mutate world or expose correlation IDs", async () => {
+  const h = harness(), messages = [];
+  h.client.subscribeChat(message => messages.push(message));
+  await assert.rejects(h.client.sendChat("授業の連絡"), { code: "room_not_connected" });
+  await h.join();
+  const ws = h.sockets[0], before = h.client.getState();
+  await assert.rejects(h.client.sendChat("   "), { code: "chat_invalid" });
+  assert.equal(ws.sent.length, 0);
+  const pending = h.client.sendChat("  授業の連絡  ");
+  const { requestId } = ws.sent[0];
+  assert.deepEqual(ws.sent[0], { type: "chat", message: "授業の連絡", requestId });
+  const peer = { type: "chat", message: "授業の連絡", name: "生徒01", role: "student" };
+  ws.message(peer);
+  ws.message({ ...peer, message: "無効", role: "guest" });
+  ws.message({ type: "chat-error", code: "chat_rate_limit", requestId: "different" });
+  await assert.rejects(h.client.sendChat("二重送信"), { code: "chat_pending" });
+  ws.message({ type: "chat", message: "授業の連絡", name: "先生", role: "teacher", requestId });
+  await pending;
+  assert.deepEqual(messages, [
+    { message: "授業の連絡", name: "生徒01", role: "student" },
+    { message: "授業の連絡", name: "先生", role: "teacher" },
+  ]);
+  const throttled = h.client.sendChat("速すぎる入力");
+  ws.message({ type: "chat-error", code: "chat_rate_limit", requestId: ws.sent.at(-1).requestId });
+  await assert.rejects(throttled, { code: "chat_rate_limit" });
+  assert.deepEqual(h.client.getState(), before);
+  h.client.destroy();
+});
+
+test("chat rejects on connection loss without replaying into a recovered or different room", async () => {
+  const h = harness(), messages = [];
+  h.client.subscribeChat(message => messages.push(message));
+  await h.join();
+  const original = h.sockets[0], sent = h.client.sendChat("前のワールド");
+  const echo = { ...original.sent.at(-1), name: "先生", role: "teacher" };
+  original.remoteClose(1006);
+  await assert.rejects(sent, { code: "connection_lost" });
+  assert.equal([...h.timers.values()].some(item => item.delay === 8000), false);
+  await h.client.openWorld(OTHER);
+  const replacement = h.sockets.at(-1);
+  replacement.open(OTHER);
+  original.message(echo);
+  assert.deepEqual(replacement.sent, []);
+  assert.deepEqual(messages, []);
+  h.client.destroy();
+});
+
 test("logout rejects pending edit and clears all local identity/object state", async () => {
   const h = harness(); await h.join(); const pending = h.client.editObject("object.create", { assetId: ASSET }); await tick();
   const rejected = assert.rejects(pending, /signed_out/); await h.client.logout(); await rejected;

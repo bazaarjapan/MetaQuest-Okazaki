@@ -69,6 +69,17 @@ export function avatarDetailBlocks(design, { hair, accent }) {
       hairBox([.347, .174, .077], [0, -.122, .18]);
       hairBox([.272, .069, .078], [-.051, .148, -.204], .19);
       break;
+    case "twin-tails":
+      hairBox([.387, .180, .095], [0, .085, .184]);
+      hairBox([.344, .071, .065], [-.017, .145, -.208], .10);
+      for (const side of [-1, 1]) {
+        hairBox([.105, .141, .227], [side * .183, .098, .103], side * .14);
+        add(true, accent, [.091, .087, .108], [side * .230, .111, .151], false, side * .14);
+        hairBox([.154, .161, .159], [side * .292, .076, .166], side * .30);
+        hairBox([.116, .225, .141], [side * .307, -.079, .181], side * .16);
+        hairBox([.093, .082, .115], [side * .315, -.215, .195], side * .19);
+      }
+      break;
     case "braids":
       hairBox([.383, .185, .085], [0, .069, .185]);
       hairBox([.334, .067, .069], [0, .153, -.206]);
