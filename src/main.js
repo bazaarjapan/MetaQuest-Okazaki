@@ -1565,7 +1565,8 @@ renderer.setAnimationLoop((time, frame) => {
     const observer = userPosition();
     regionStreamer.update(locateStreamTarget ?? observer, quality.id, time);
     castleLandmark.update(observer, castleSiteReady, time);
-    castleGuide.update(observer, time, Boolean(regionManifest));
+    // In VR the ground clearance applies to the reference-space origin below the viewer's head.
+    castleGuide.update(observer, time, Boolean(regionManifest), state.xr ? rig.position.y : observer.y);
     const guideNear = activityAllowed && castleGuide.getState().nearby;
     if (!state.xr || !guideNear) vrGuideOpen = false;
     const canTalk = guideNear && !state.xr && !xrEntering &&

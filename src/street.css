@@ -39,9 +39,13 @@ main, body[data-panel-open=true] main { grid-template-columns: minmax(0,1fr); }
   background: #f9fdfb; color: #133e40; box-shadow: 0 12px 48px #061e3380;
 }
 #castle-guide-dialog::backdrop { background: #09253384; }
-#castle-guide-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.castle-guide-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 #castle-guide-dialog h2, #castle-guide-dialog dl { margin: 0; }
-#castle-guide-dialog button { min-height: 42px; padding: 7px 12px; flex: none; }
+#castle-guide-dialog button {
+  min-height: 44px; padding: 7px 12px; flex: none; color: #133e40; background: #e5f4ef;
+  border: 1px solid #669d91; border-radius: 9px;
+}
+#castle-guide-dialog button:hover { background: #cce9df; }
 #castle-guide-greeting { margin: 14px 0; font-weight: 650; }
 #castle-guide-facts dt { font-weight: 750; margin-top: 12px; color: #176457; }
 #castle-guide-facts dd { margin: 3px 0 0; line-height: 1.65; }
