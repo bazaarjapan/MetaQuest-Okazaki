@@ -2,6 +2,8 @@ import { createAvatarLabel } from "./avatar-label.js";
 import { createStationLandmark } from "./station-landmark.js";
 import { createStationSurveyVisual } from "./station-survey.js";
 import { createCastleLandmark } from "./castle-landmark.js";
+import { createHigashiLandmark } from "./higashi-landmark.js";
+import { supportsHigashiReplacement } from "./higashi-survey.js";
 import { createCastleGuide } from "./castle-guide.js";
 import { castleGuideCopy } from "./castle-guide-copy.js";
 import { matchesCastleTile } from "./castle-site.js";
@@ -200,9 +202,10 @@ const regionStreamer = createRegionStreamer(THREE, regionGroup,{fieldUniform,eve
   terrainTexture:tile=>({url:fieldStyle==='game'&&fieldManifest?.region[tile.id]
     ? `/field/${fieldManifest.region[tile.id].file}`:`/region/${tile.texture}`})});
 const castleLandmark = createCastleLandmark(scene, { onVisibility: regionStreamer.setCastleReplacement });
+const higashiLandmark = createHigashiLandmark(scene, { onVisibility: regionStreamer.setHigashiReplacement });
 const nearField=createNearField(THREE,{maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),citySurfaceUniforms:citySurfaceMap.uniforms,gameUniform:fieldUniform});
 const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding });
-let regionManifest = null, regionUiTime = 0, castleSiteReady = false;
+let regionManifest = null, regionUiTime = 0, castleSiteReady = false, higashiSiteReady = false;
 const textures = new Map();
 let detail = null, terrainMesh = null, terrainFile = "Texture-001.png";
 const raycaster = new THREE.Raycaster(),
@@ -671,6 +674,7 @@ async function loadRegion() {
     totalTriangles: buildings.totalTriangles };
   regionStreamer.setManifest(fieldRegionManifest());
   castleSiteReady = buildings.tiles.some(matchesCastleTile);
+  higashiSiteReady = supportsHigashiReplacement(buildings.tiles);
   state.regionReady = true;
   state.regionError = null;
   document.querySelectorAll("[data-region-view]").forEach(button => (button.disabled = false));
@@ -967,20 +971,19 @@ function updateLabels(id) {
     `${state.xr ? "VR" : questBrowser ? "Questの2D画面" : "2D"}で観察中 · ${state.free ? "自由移動" : "地点から見学"}`;
 }
 function goTo(id, { preset = true } = {}) {
-  if (!viewpoints[id]) return;
-  const visitsCastle = id === "castle" || id === "castle-guide";
-  if (visitsCastle && !regionManifest) return false;
+  const v = viewpoints[id];
+  if (!v) return;
+  if (v.region && !regionManifest) return false;
   vrGuideOpen = false;
   vrFieldPanel?.selectTab("observe");
   resetFlight(flight);
   touchControls.releaseAll();
   adaptiveUi.close();
   setFree(false);
-  const v = viewpoints[id];
   if (state.xr) {
-    const position = new THREE.Vector3(...v.position);
+    const position = new THREE.Vector3(...(v.vrPosition ?? v.position));
     if (id === "overview") position.set(220, 170, 250);
-    const target = new THREE.Vector3(...v.target);
+    const target = new THREE.Vector3(...(v.vrTarget ?? v.target));
     teleport(position, target);
   } else {
     setDesktopView(new THREE.Vector3(...v.position), new THREE.Vector3(...v.target),
@@ -988,7 +991,7 @@ function goTo(id, { preset = true } = {}) {
   }
   ground = v.ground ?? 16.5;
   updateLabels(id);
-  if (visitsCastle) regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
+  if (v.region) regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
   if (panel) drawPanel();
 }
 function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), maxPolarAngle = Math.PI * 0.485, firstPerson = false, preset = false } = {}) {
@@ -1062,7 +1065,7 @@ function setFree(value, { preserveView = false, preserveXRStartup = false } = {}
   if (value) vrGuideOpen = false;
   if (value || !preserveXRStartup) cancelXRFlightStart(xrFlightStart);
   if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" &&
-      !["region", "castle", "castle-guide"].includes(state.current) && !hasVRResume && !restoredWorld) goTo("east");
+      state.current !== "region" && !viewpoints[state.current]?.region && !hasVRResume && !restoredWorld) goTo("east");
   keys.clear();
   creative?.clearInput({ release: !value });
   resetFlight(flight);
@@ -1202,7 +1205,7 @@ $("#enter-vr").onclick = async () => {
     $("#control-mode").disabled = true;
     setFree(false);
     pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume,
-      restoredWorld || state.current === "castle" || state.current === "castle-guide",
+      restoredWorld || viewpoints[state.current]?.region,
       () => creative.captureForXR(), () => captureView(camera));
     $("#enter-vr").disabled = true;
     const session = await navigator.xr.requestSession("immersive-vr", {
@@ -1576,6 +1579,7 @@ renderer.setAnimationLoop((time, frame) => {
     const observer = userPosition();
     regionStreamer.update(locateStreamTarget ?? observer, quality.id, time);
     castleLandmark.update(observer, castleSiteReady, time);
+    higashiLandmark.update(observer, higashiSiteReady && fieldStyle === "game", time);
     // In VR the ground clearance applies to the reference-space origin below the viewer's head.
     castleGuide.update(observer, time, Boolean(regionManifest), state.xr ? rig.position.y : observer.y);
     const guideNear = activityAllowed && castleGuide.getState().nearby;
@@ -1716,6 +1720,7 @@ window.__okazaki = {
     stationLandmark: stationLandmark.getState(),
     stationSurvey: stationSurveyVisual?.getState() ?? { hiddenTriangles: 0 },
     castleLandmark: castleLandmark.getState(),
+    higashiLandmark: higashiLandmark.getState(),
     castleGuide: castleGuide.getState(),
     stationDistrict: stationDistrict.getState(),
     device: { questBrowser },

@@ -22,6 +22,8 @@ import bpy
 from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from lib.blender_mesh import Part, paint_material
 parser = argparse.ArgumentParser()
 parser.add_argument("--blend", type=Path, default=ROOT / "art" / "okazaki-station.blend")
 parser.add_argument("--glb", type=Path, default=ROOT / "public" / "station" / "okazaki-station.glb")
@@ -67,82 +69,6 @@ panel = ("D8DCDC", "C9D0D0", "D4D8D5", "D8DAD4", "CDD2D2")
 accent = "EE893F"
 sand = "CDAE85"
 concourse_floor = 22.13
-
-
-def rgba(hex_color):
-    return tuple(int(hex_color[i : i + 2], 16) / 255 for i in (0, 2, 4)) + (1,)
-
-
-class Part:
-    def __init__(self, name):
-        self.name = name
-        self.vertices = []
-        self.vertex_indices = {}
-        self.faces = []
-        self.face_keys = set()
-        self.colors = []
-
-    def vertex_index(self, point):
-        key = tuple(round(value, 6) for value in point)
-        if key not in self.vertex_indices:
-            self.vertex_indices[key] = len(self.vertices)
-            self.vertices.append(local(point))
-        return self.vertex_indices[key]
-
-    def face(self, points, color, outward):
-        pts = [Vector(p) for p in points]
-        if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(Vector(outward)) > 0:
-            pts.reverse()  # south-positive drafting frame flips Blender's Y
-        indices = tuple(self.vertex_index(point) for point in pts)
-        key = tuple(sorted(set(indices)))
-        if len(key) != len(indices) or key in self.face_keys:
-            return
-        self.face_keys.add(key)
-        self.faces.append(indices)
-        self.colors.append(color)
-
-    def prism(self, a, b, color):
-        rings = [list(map(Vector, a)), list(map(Vector, b))]
-        center = sum(rings[0] + rings[1], Vector()) / (2 * len(a))
-        polygons = [rings[0], rings[1]]
-        for i in range(len(a)):
-            j = (i + 1) % len(a)
-            polygons.append((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
-        for poly in polygons:
-            self.face(poly, color, sum(poly, Vector()) / len(poly) - center)
-
-    def box(self, u0, u1, v0, v1, h0, h1, color):
-        base = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
-        self.prism([(u, v, h0) for u, v in base], [(u, v, h1) for u, v in base], color)
-
-    def beam(self, a, b, width, depth, color):
-        a, b = Vector(a), Vector(b)
-        axis = (b - a).normalized()
-        seed = Vector((0, 0, 1)) if abs(axis.z) < 0.95 else Vector((0, 1, 0))
-        across = axis.cross(seed).normalized() * width / 2
-        vertical = axis.cross(across).normalized() * depth / 2
-        offsets = [-across - vertical, across - vertical, across + vertical, -across + vertical]
-        self.prism([a + d for d in offsets], [b + d for d in offsets], color)
-
-    def object(self, material, glazing=None):
-        mesh = bpy.data.meshes.new(self.name)
-        mesh.from_pydata(self.vertices, [], self.faces)
-        mesh.update()
-        colors = mesh.color_attributes.new(name="Paint", type="BYTE_COLOR", domain="CORNER")
-        palette = {key: rgba(key) for key in set(self.colors)}
-        for poly, key in zip(mesh.polygons, self.colors):
-            for i in poly.loop_indices:
-                colors.data[i].color_srgb = palette[key]
-        mesh.color_attributes.active_color = colors
-        obj = bpy.data.objects.new(self.name, mesh)
-        bpy.context.collection.objects.link(obj)
-        mesh.materials.append(material)
-        if glazing is not None:
-            mesh.materials.append(glazing)
-            glass_colors = {*glass, deck_glass, "AEC5CE"}
-            for poly, key in zip(mesh.polygons, self.colors):
-                poly.material_index = int(key in glass_colors)
-        return obj
 
 
 def section(part, start, end, profile, color):
@@ -594,7 +520,7 @@ def reference_city(material):
         raw = (ROOT / "public/city" / entry["file"]).read_bytes()
         xyz = list(struct.iter_unpack("<3f", raw[: count * 12]))
         faces = struct.iter_unpack("<3I", raw[count * 32 : count * 32 + entry["indices"] * 4])
-        city = Part(entry["name"])
+        city = Part(entry["name"], local)
         for ids in faces:
             verts = [xyz[i] for i in ids]
             if not all(15 < x < 202 and -51 < z < 182 for x, y, z in verts):
@@ -629,13 +555,13 @@ def build_editable_source():
     kanji = bpy.data.fonts.load(str(font_path))
     material = paint_material("Painted aluminum and masonry", .70, .04)
     glazing = paint_material("Tinted reflective glazing", .25, .18)
-    concourse = Part(ARCHITECTURE[0])
+    concourse = Part(ARCHITECTURE[0], local)
     bridge(concourse)
     west_pavilion(concourse, kanji)
     east_pavilion(concourse, kanji)
-    deck = Part(ARCHITECTURE[1])
+    deck = Part(ARCHITECTURE[1], local)
     transfer_deck(deck)
-    platforms = Part(ARCHITECTURE[2])
+    platforms = Part(ARCHITECTURE[2], local)
     for start, end, width, h in [
         ((80.8, 13.03), (82.62, 40.49), 5.45, 19.73),
         ((94.23, 12.16), (95.93, 39.76), 5.27, 20.14),
@@ -674,10 +600,10 @@ def build_editable_source():
         ),
     ]:
         platform_sides(platforms, footprint, roof_h, ground)
-    clock = Part(CLOCK)
+    clock = Part(CLOCK, local)
     plaza_clock(clock)
-    concourse.object(material, glazing)["replacesPlateauStation"] = True
-    deck.object(material, glazing)
+    concourse.object(material, glazing, {*glass, deck_glass, "AEC5CE"})["replacesPlateauStation"] = True
+    deck.object(material, glazing, {*glass, deck_glass, "AEC5CE"})
     platforms.object(material)
     clock.object(material)
     reference_city(material)
@@ -698,19 +624,6 @@ def build_editable_source():
     args.blend.parent.mkdir(parents=True, exist_ok=True)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(args.blend.resolve()), compress=True)
-
-
-def paint_material(name, roughness, metallic):
-    material = bpy.data.materials.new(name)
-    material.use_nodes = True
-    material.use_backface_culling = True
-    bsdf = material.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Roughness"].default_value = roughness
-    bsdf.inputs["Metallic"].default_value = metallic
-    color = material.node_tree.nodes.new("ShaderNodeVertexColor")
-    color.layer_name = "Paint"
-    material.node_tree.links.new(color.outputs["Color"], bsdf.inputs["Base Color"])
-    return material
 
 
 def export_landmark():

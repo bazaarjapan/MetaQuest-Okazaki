@@ -134,6 +134,10 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
       { action: "region-east", label: "駅へ戻る", x: 984, y: 196, w: 240, h: 110, enabled: !exiting },
       { action: "castle", label: "岡崎城", x: 984, y: 322, w: 240, h: 110, enabled: Boolean(view.regionReady && !exiting) },
       { action: "castle-guide", label: "岡崎ガイド", x: 984, y: 448, w: 232, h: 110,
+        enabled: Boolean(view.regionReady && !exiting) },
+      { action: "higashi", label: "東岡崎駅", x: 984, y: 574, w: 232, h: 102,
+        enabled: Boolean(view.regionReady && !exiting) },
+      { action: "higashi-river", label: "乙川テラス", x: 984, y: 692, w: 232, h: 102,
         enabled: Boolean(view.regionReady && !exiting) });
     if (tab === "workshop") {
       const state = vrWorkshop.getState(), sx = workshopRect.w / state.canvas[0], sy = workshopRect.h / state.canvas[1];
@@ -206,9 +210,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
           c.fillText("広域マップを読み込んでいます。", 40, 260, 920);
         }
         c.fillStyle = "#c5dce5"; c.font = "24px sans-serif"; c.textAlign = "left";
-        for (const [i, text] of ["地図を指して", "トリガーで移動", "灰：建物区画", "緑：駅", "橙：現在地"].entries()) {
-          c.fillText(text, 984, 598 + i * 44, 240);
-        }
+        c.fillText("地図を指してトリガーで移動　　灰：建物区画　緑：駅　橙：現在地", 40, 817, 922);
       } else c.drawImage(vrWorkshop.getCanvas(), workshopRect.x, workshopRect.y, workshopRect.w, workshopRect.h);
     }
     const exit = returnRect();
