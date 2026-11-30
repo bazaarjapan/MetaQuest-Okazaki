@@ -4,6 +4,7 @@ import "./school-chat.css";
 
 const maxMessages = 50;
 const editable = "input, textarea, select, [contenteditable]:not([contenteditable=false])";
+const invalidDraft = `改行や使用できない文字を含めず、${SCHOOL_CHAT_MESSAGE_LIMIT}文字以内で入力してください。`;
 const errors = {
   chat_rate_limit: "少し待ってから、もう一度送信してください。",
   chat_timeout: "送信を確認できませんでした。チャット欄を確認してから再送してください。",
@@ -28,8 +29,10 @@ export function createSchoolChat({ client, canvas, canOpen, onOpen }) {
     preview.hidden = true;
     preview.textContent = "";
   }
-  function updateInput() {
-    send.disabled = !available || sending || composing || !normalizeSchoolChatMessage(input.value);
+  function updateInput(editing = false) {
+    const valid = Boolean(normalizeSchoolChatMessage(input.value));
+    send.disabled = !available || sending || composing || !valid;
+    if (editing && !sending && !composing) status.textContent = !valid && input.value.trim() ? invalidDraft : "";
   }
   function fitViewport() {
     const viewport = window.visualViewport;
@@ -60,7 +63,7 @@ export function createSchoolChat({ client, canvas, canOpen, onOpen }) {
     const draft = input.value, current = session;
     if (!draft.trim()) return;
     if (!normalizeSchoolChatMessage(draft)) {
-      status.textContent = `改行を含めず${SCHOOL_CHAT_MESSAGE_LIMIT}文字以内で入力してください。`;
+      status.textContent = invalidDraft;
       return;
     }
     sending = true;
@@ -97,11 +100,8 @@ export function createSchoolChat({ client, canvas, canOpen, onOpen }) {
     if (open()) { event.preventDefault(); event.stopPropagation(); }
   }, { capture: true });
   input.addEventListener("compositionstart", () => { composing = true; updateInput(); });
-  input.addEventListener("compositionend", () => { composing = false; updateInput(); });
-  input.addEventListener("input", () => {
-    if (!sending) status.textContent = "";
-    updateInput();
-  });
+  input.addEventListener("compositionend", () => { composing = false; updateInput(true); });
+  input.addEventListener("input", () => updateInput(true));
   input.addEventListener("keydown", event => {
     if (event.key !== "Enter" || composed(event)) return;
     event.preventDefault();
@@ -134,7 +134,7 @@ export function createSchoolChat({ client, canvas, canOpen, onOpen }) {
     const nickname = avatarNickname(name);
     author.dataset.role = role;
     author.textContent = nickname;
-    line.append(author, document.createTextNode(message));
+    line.append(author, document.createTextNode(" " + message));
     log.append(line);
     if (log.childElementCount > maxMessages) log.firstElementChild.remove();
     empty.hidden = true;
