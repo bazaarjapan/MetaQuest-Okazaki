@@ -54,16 +54,19 @@ def local(point):
     return Vector((west_x + c * u + s * v - anchor_x, anchor_z - (west_z - s * u + c * v), h - anchor_y))
 
 
-chalk = "E8E7DE"
-silver = "B6C5C9"
+chalk = "D6DADB"
+silver = "AFBABB"
 light = "F9F2DC"
 ink = "293D49"
 frame = "405763"
-roof = "768993"
-standing_seam = "A2B0B3"
-glass = ("5C8190", "7295A0", "628895", "809FA6")
+roof = "909C9F"
+standing_seam = "B1BAB9"
+glass = ("607481", "6C7F89", "7C9DAF", "86A2AF")
+deck_glass = "91B6B9"
+panel = ("D8DCDC", "C9D0D0", "D4D8D5", "D8DAD4", "CDD2D2")
 accent = "EE893F"
 sand = "CDAE85"
+concourse_floor = 22.13
 
 
 def rgba(hex_color):
@@ -76,6 +79,7 @@ class Part:
         self.vertices = []
         self.vertex_indices = {}
         self.faces = []
+        self.face_keys = set()
         self.colors = []
 
     def vertex_index(self, point):
@@ -89,7 +93,12 @@ class Part:
         pts = [Vector(p) for p in points]
         if (pts[1] - pts[0]).cross(pts[2] - pts[0]).dot(Vector(outward)) > 0:
             pts.reverse()  # south-positive drafting frame flips Blender's Y
-        self.faces.append(tuple(self.vertex_index(point) for point in pts))
+        indices = tuple(self.vertex_index(point) for point in pts)
+        key = tuple(sorted(set(indices)))
+        if len(key) != len(indices) or key in self.face_keys:
+            return
+        self.face_keys.add(key)
+        self.faces.append(indices)
         self.colors.append(color)
 
     def prism(self, a, b, color):
@@ -115,7 +124,7 @@ class Part:
         offsets = [-across - vertical, across - vertical, across + vertical, -across + vertical]
         self.prism([a + d for d in offsets], [b + d for d in offsets], color)
 
-    def object(self, material):
+    def object(self, material, glazing=None):
         mesh = bpy.data.meshes.new(self.name)
         mesh.from_pydata(self.vertices, [], self.faces)
         mesh.update()
@@ -128,6 +137,11 @@ class Part:
         obj = bpy.data.objects.new(self.name, mesh)
         bpy.context.collection.objects.link(obj)
         mesh.materials.append(material)
+        if glazing is not None:
+            mesh.materials.append(glazing)
+            glass_colors = {*glass, deck_glass, "AEC5CE"}
+            for poly, key in zip(mesh.polygons, self.colors):
+                poly.material_index = int(key in glass_colors)
         return obj
 
 
@@ -152,86 +166,225 @@ def roof_cap(part, start, end, center, halfwidth, base, rise):
     )
 
 
-def bridge(part, kanji):
-    roof_cap(part, -0.35, 84.65, -0.45, 5.95, 27.02, 1.55)
-    for u in range(2, 84, 3):
-        for edge in (-6.4, 5.5):
-            part.beam((u, edge, 27.21), (u, -0.45, 28.62), 0.065, 0.065, standing_seam)
-    # Upper walls are layered onto the surveyed footprint. The existing
-    # city mesh supplies the body and walk/collision surfaces underneath.
-    for sign, edge in [(-1, -5.96), (1, 5.10)]:
-        v = edge + sign * 0.20
-        start, end = 8.1, 84.1
-        part.box(start, end, v - 0.08, v + 0.08, 21.65, 26.99, chalk)
-        part.box(start, end, v - 0.16, v + 0.16, 21.50, 21.75, frame)
-        part.box(start, end, v - 0.17, v + 0.17, 24.8, 25.04, silver)
-        face_v = v + sign * 0.12
-        part.face(
-            [(start, face_v, 22.1), (end, face_v, 22.1), (end, face_v, 24.72), (start, face_v, 24.72)],
-            ink,
-            (0, sign, 0),
-        )
-        count = 31
-        for i in range(count):
-            lo = start + (end - start) * i / count + 0.09
-            hi = start + (end - start) * (i + 1) / count - 0.09
-            vv = face_v + sign * 0.02
-            part.face(
-                [(lo, vv, 22.26), (hi, vv, 22.26), (hi, vv, 24.58), (lo, vv, 24.58)],
-                glass[i % 4],
-                (0, sign, 0),
-            )
-            if i % 4 == 0:
-                part.box(lo - 0.12, lo + 0.05, v - 0.19, v + 0.19, 21.82, 26.9, silver)
-    # Slightly taller entrance pavilion with the fanlight from the station photograph.
-    for u, sign, label in [(-0.28, -1, "WEST"), (84.47, 1, "EAST")]:
-        front = u + sign * 0.21
-        back = u - sign * 4.6
-        shell = [
-            (-6.6, 27.02),
-            (5.7, 27.02),
-            (5.7, 28.08),
-            (2.7, 29.12),
-            (2.7, 30.03),
-            (-0.45, 31.45),
-            (-3.6, 30.03),
-            (-3.6, 29.12),
-            (-6.6, 28.08),
-        ]
-        section(part, back, u, shell, frame)
-        for (v0, h0), (v1, h1) in zip(shell[2:], shell[3:]):
-            part.beam((u, v0, h0), (u, v1, h1), 0.22, 0.17, silver)
-        center = -0.45
-        radius = 2.59
-        base = 27.42
-        arc = [
-            (front, center + radius * math.cos(i * math.pi / 16), base + radius * math.sin(i * math.pi / 16))
-            for i in range(17)
-        ]
-        # Split into fan triangles to keep the cap and its radial framing crisp.
-        for i in range(16):
-            part.face([(front, center, base), arc[i], arc[i + 1]], glass[(i // 4) % 4], (sign, 0, 0))
-        part.beam(
-            (front + 0.06 * sign, center - radius, base),
-            (front + 0.06 * sign, center + radius, base),
-            0.105,
-            0.10,
-            ink,
-        )
-        for i in (4, 8, 12):
-            _, v, h = arc[i]
-            part.beam((front + 0.06 * sign, center, base), (front + 0.06 * sign, v, h), 0.105, 0.10, ink)
-        for p, q in zip(arc, arc[1:]):
-            part.beam(p, q, 0.105, 0.105, silver)
-        part.box(min(u, front), max(u, front), -6.48, 5.58, 24.80, 27.08, chalk)
-        part.box(min(u, front) + sign * 0.04, max(u, front) + sign * 0.04, -6.48, 5.58, 24.82, 24.97, accent)
-        text_face(part, "岡崎駅", front + sign * 0.055, center, 26.24, 1.0, sign, kanji)
-        text_face(part, "OKAZAKI  /  " + label, front + sign * 0.055, center, 25.37, 0.285, sign, None)
-        for v in (-6.22, 5.32):
-            part.box(min(back, front), max(back, front), v - 0.21, v + 0.21, 26.8, 27.40, silver)
+def wall_u(part, u, left, right, bottom, top, side, color):
+    part.face([(u, left, bottom), (u, right, bottom), (u, right, top), (u, left, top)], color, (side, 0, 0))
 
 
-def text_face(part, value, u, v, h, height, sign, font):
+def wall_v(part, v, start, end, bottom, top, side, color):
+    part.face([(start, v, bottom), (end, v, bottom), (end, v, top), (start, v, top)], color, (0, side, 0))
+
+
+def cladding(part, u, left, right, bottom, top, side):
+    # Panels sit just above the seam-colored backing, without a texture atlas.
+    wall_u(part, u, left, right, bottom, top, side, "9CA3A3")
+    columns = max(1, round((right - left) / 1.33))
+    rows = max(1, round((top - bottom) / 1.14))
+    for column in range(columns):
+        a = left + (right - left) * column / columns
+        b = left + (right - left) * (column + 1) / columns
+        for row in range(rows):
+            low = bottom + (top - bottom) * row / rows
+            high = bottom + (top - bottom) * (row + 1) / rows
+            tone = panel[(column + row * 3) % len(panel)]
+            wall_u(part, u + .014 * side, a + .017, b - .017, low + .015, high - .015, side, tone)
+
+
+def bay_u(part, u, left, right, bottom, top, side):
+    wall_u(part, u, left, right, bottom, top, side, ink)
+    mid = (left + right) / 2
+    rail = bottom + (top - bottom) * .59
+    for a, b in ((left + .11, mid - .035), (mid + .035, right - .11)):
+        wall_u(part, u + .018 * side, a, b, bottom + .10, rail - .04, side, glass[0])
+        wall_u(part, u + .018 * side, a, b, rail + .04, top - .10, side, glass[2])
+
+
+def stairs_v(part, u0, u1, start, end, low, high, steps, escalator=False):
+    # Individual walk surfaces and risers leave the space beneath open.
+    profile = [(start + (end - start) * i / steps, low + (high - low) * i / steps)
+               for i in range(steps + 1)]
+    for (v0, h0), (v1, h1) in zip(profile, profile[1:]):
+        tread = "5A6669" if escalator else "8B9697"
+        part.face([(u0, v0, h0), (u1, v0, h0), (u1, v1, h0), (u0, v1, h0)], tread, (0, 0, 1))
+        part.face([(u0, v1, h0), (u1, v1, h0), (u1, v1, h1), (u0, v1, h1)],
+                  "636F73", (0, 1 if start > end else -1, 0))
+    for u in (u0 + .065, u1 - .065):
+        part.beam((u, start, low - .14), (u, end, high - .14), .16, .39, "939B98")
+        part.beam((u, start, low + 1.03), (u, end, high + 1.03), .08, .08, ink if escalator else silver)
+        if escalator:
+            part.face([(u, start, low + .12), (u, end, high + .12), (u, end, high + .94), (u, start, low + .94)],
+                      glass[1], (1 if u > (u0 + u1) / 2 else -1, 0, 0))
+        for i in range(5):
+            t = i / 4
+            v, h = start + (end - start) * t, low + (high - low) * t
+            part.box(u - .035, u + .035, v - .035, v + .035, h, h + 1.04, frame)
+    section(part, u0, u1, [(start, low - .18), (end, high - .18),
+                           (end, high - .38), (start, low - .38)], "737A77")
+
+
+def bridge(part):
+    # Surveyed bridge span. The lower dark girders and floor leave the tracks open.
+    part.box(4.5, 83.8, -5.99, 5.16, 20.88, 21.55, "514B46")
+    part.box(4.5, 83.81, -5.94, 5.11, 21.54, concourse_floor, "A6ADAA")
+    part.box(4.5, 76.8, -5.91, 5.09, 21.56, 27.0, "C3C5C0")
+    for side, edge in ((-1, -5.94), (1, 5.12)):
+        v = edge + side * .11
+        part.box(8.3, 83.92, v - .08, v + .08, 21.13, 21.85, "6D6861")
+        part.box(8.3, 83.92, v - .09, v + .09, 25.56, 27.0, chalk)
+        for i in range(29):
+            start = 8.4 + i * 2.594
+            end = start + 2.48
+            wall_v(part, v, start, end, 22.08, 25.55, side, ink)
+            for a, b in ((start + .10, start + 1.18), (start + 1.25, end - .10)):
+                wall_v(part, v + side * .018, a, b, 22.22, 24.22, side, glass[i % 2])
+                wall_v(part, v + side * .018, a, b, 24.31, 25.44, side, glass[2 + i % 2])
+            wall_v(part, v + side * .016, end, end + .11, 21.83, 27.0, side, silver)
+        for u in (18.6, 40.3, 58.8, 73.0):
+            part.box(u - .31, u + .31, edge - .32, edge + .32, 16.00, 21.38, "8A9391")
+    roof_cap(part, 7.85, 82.9, -.45, 5.90, 27.01, 1.30)
+    for u in range(9, 83, 2):
+        for edge in (-6.35, 5.45):
+            part.beam((u, edge, 27.18), (u, -.45, 28.34), .047, .042, standing_seam)
+    for start in (27.0, 51.2, 69.4):
+        part.box(start, start + 3.46, -.83, .53, 28.01, 28.73, frame)
+        part.box(start - .05, start + 3.51, -.89, .60, 28.72, 28.8, silver)
+
+
+def west_pavilion(part, kanji):
+    front = -.25
+    # The west entrance has a wide window band below a louvred gable.
+    part.box(front, 8.48, -9.53, 9.55, 20.62, 27.04, chalk)
+    roof_cap(part, -.49, 8.65, .02, 9.64, 27.03, 2.32)
+    cladding(part, front - .018, -9.52, 9.54, 20.62, 23.76, -1)
+    cladding(part, front - .021, -9.52, 9.54, 26.05, 27.03, -1)
+    for v0, v1 in ((-8.82, -6.63), (-6.10, -3.67), (-3.14, -.743),
+                   (-.23, 2.23), (2.75, 5.27), (5.80, 8.78)):
+        bay_u(part, front - .045, v0, v1, 23.77, 26.04, -1)
+    for v in (-6.35, -3.4, -.48, 2.49, 5.53):
+        part.box(front - .23, front - .02, v - .13, v + .13, 23.64, 26.12, silver)
+    wall_u(part, front - .29, -1.42, 1.46, 27.05, 28.22, -1, ink)
+    for i in range(9):
+        h = 27.10 + i * .127
+        wall_u(part, front - .31, -1.38, 1.42, h, h + .046, -1, "8E9695")
+    text_face(part, "岡崎駅", front - .071, .16, 26.55, .81, -1, kanji, "565C60")
+
+    for a, b in ((-9.46, -7.48), (-2.11, -.58), (5.78, 9.47)):
+        part.box(.52, 3.27, a, b, 16.13, 20.64, chalk)
+        cladding(part, .50, a, b, 16.25, 20.53, -1)
+    part.box(.32, 5.12, -9.42, 9.44, 20.33, 20.60, "4D5656")
+    part.box(.96, 1.14, -7.45, 5.76, 16.19, 16.42, "919695")
+    for side in (-1, 1):
+        wing_start = 9.06 * side
+        wing_end = 23.5 * side
+        wing = [(wing_start, 22.64), (wing_end, 16.27), (wing_end, 19.68), (wing_start, 26.85)]
+        for low, high in ((2.22, 2.59), (7.98, 8.34)):
+            section(part, low, high, wing, chalk)
+        roof_edge = [(wing_start, 26.57), (wing_end, 19.4), (wing_end, 19.68), (wing_start, 26.85)]
+        section(part, 2.22, 8.34, roof_edge, chalk)
+        stairs_v(part, 2.77, 7.79, wing_end, wing_start, 16.37, 22.02, 35)
+        for i in range(7):
+            t0 = .06 + i * .128
+            t1 = t0 + .092
+            a, b = wing_start + (wing_end - wing_start) * t0, wing_start + (wing_end - wing_start) * t1
+            h0, h1 = 25.98 - 7.17 * t0, 25.98 - 7.17 * t1
+            part.face([(2.205, a, h0), (2.205, b, h1), (2.205, b, h1 - 1.21), (2.205, a, h0 - 1.21)], ink, (-1, 0, 0))
+            part.face([(2.188, a, h0 - .13), (2.188, b, h1 - .13), (2.188, b, h1 - 1.08), (2.188, a, h0 - 1.08)],
+                      glass[i % 4], (-1, 0, 0))
+            top_a, top_b = h0 + .91, h1 + .91
+            part.face([(4.18, a, top_a), (6.42, a, top_a), (6.42, b, top_b), (4.18, b, top_b)],
+                      glass[2], (0, 0, 1))
+            part.beam((4.18, a, top_a + .015), (6.42, a, top_a + .015), .075, .075, silver)
+        part.beam((2.24, wing_start, 26.9), (2.24, wing_end, 19.72), .14, .13, standing_seam)
+        for i in range(4):
+            a, b = sorted((wing_end + side * (.31 + i * .33), wing_end + side * (.67 + i * .33)))
+            part.box(2.52, 8.04, a, b, 16.17, 16.37 - .037 * i, "919797")
+    canopy(part, -2.44, 2.09, -13.6, 13.6, 19.79, .29)
+    for v in (-12.6, -8.1, -3.6, .9, 5.4, 9.9, 13.02):
+        part.box(-2.26, -2.03, v - .105, v + .105, 16.18, 19.96, "899493")
+    shelter_v(part, -2.60, 1.9, -34.4, -13.38, 16.23, 19.28, .32)
+
+
+def east_pavilion(part, kanji):
+    front, center = 84.47, -.43
+    for v0, v1 in ((-6.30, -3.49), (2.39, 5.46)):
+        part.box(76.8, front, v0, v1, 21.12, 27.13, chalk)
+        cladding(part, front + .035, v0 + .01, v1 - .01, 21.35, 22.92, 1)
+    part.box(76.8, front, -3.49, 2.39, 24.95, 27.13, chalk)
+    part.box(83.8, 84.90, -3.49, 2.39, 21.52, concourse_floor, "A6ADAA")
+    wall_u(part, 76.82, -3.49, 2.39, concourse_floor, 24.96, 1, ink)
+    part.box(84.07, 84.54, -3.53, 2.43, 24.81, 25.00, "6D7779")
+    cladding(part, front + .039, -6.29, 5.45, 26.16, 27.12, 1)
+    for v0, v1 in ((-5.72, -3.63), (2.55, 4.88)):
+        bay_u(part, front + .055, v0, v1, 22.94, 26.15, 1)
+    shell = [(-6.42, 27.05), (5.55, 27.05), (5.55, 28.21), (center, 30.49), (-6.42, 28.21)]
+    section(part, 80.60, front + .14, shell, "707E84")
+    for (a, h0), (b, h1) in zip(shell[2:], shell[3:]):
+        part.beam((front + .18, a, h0), (front + .18, b, h1), .16, .14, silver)
+    radius, bottom = 2.52, 27.26
+    face_u = front + .16
+    arc = [(face_u, center + radius * math.cos(i * math.pi / 16), bottom + radius * math.sin(i * math.pi / 16))
+           for i in range(17)]
+    for i, (a, b) in enumerate(zip(arc, arc[1:])):
+        part.face([(face_u, center, bottom), a, b], glass[(i // 4) % 4], (1, 0, 0))
+        part.beam(a, b, .092, .08, ink)
+    part.beam(arc[0], arc[-1], .101, .088, ink)
+    for i in (4, 8, 12):
+        part.beam((face_u + .048, center, bottom), arc[i], .096, .08, ink)
+
+    # East's station lettering sits on its own low louvred stair canopy.
+    for v0, v1 in ((-5.97, -4.32), (3.14, 5.38)):
+        part.box(79.65, 84.15, v0, v1, 16.36, 21.23, chalk)
+        cladding(part, 84.165, v0, v1, 16.45, 21.16, 1)
+    for u in (78.08, 82.67):
+        stair_end = 5.2
+        stairs_v(part, u - 1.5, u + 1.49, 20.3, stair_end, 16.45, concourse_floor, 35, escalator=u > 80)
+    for u in (76.41, 79.92, 81.07, 84.34):
+        part.beam((u, 19.65, 19.11), (u, 5.2, 25.19), .21, .20, silver)
+        part.box(u - .11, u + .11, 19.51, 19.77, 16.37, 19.19, frame)
+    for i in range(9):
+        a, b = 5.25 + i * 1.59, 5.25 + (i + 1) * 1.59
+        h0, h1 = 25.22 - (a - 5.2) * .418, 25.22 - (b - 5.2) * .418
+        part.face([(76.45, a, h0), (84.30, a, h0), (84.30, b, h1), (76.45, b, h1)],
+                  glass[2] if i % 3 else standing_seam, (0, 0, 1))
+        part.beam((76.41, a, h0 + .032), (84.34, a, h0 + .032), .075, .06, silver)
+    canopy(part, 83.96, 88.32, 6.52, 18.83, 20.18, .84)
+    for i in range(5):
+        h = 20.02 + i * .14
+        wall_u(part, 88.35, 6.55, 18.80, h, h + .076, 1, silver)
+    part.box(88.38, 88.54, 7.29, 18.09, 20.76, 22.19, "F2F1E9")
+    text_face(part, "JR", 88.557, 16.9, 21.47, .72, 1, None, "D96C26")
+    text_face(part, "岡崎駅", 88.558, 12.56, 21.61, .77, 1, kanji)
+    text_face(part, "OKAZAKI STATION", 88.557, 12.56, 21.06, .255, 1, None)
+    text_face(part, "愛知環状鉄道", 88.557, 8.64, 21.18, .25, 1, kanji, "285682")
+    for v in (6.61, 18.7):
+        round_post(part, 87.96, v, .23, 16.37, 20.42, frame)
+    shelter_v(part, 85.84, 88.56, 2.99, 69.53, 16.43, 19.52, .08)
+
+
+def canopy(part, start, end, left, right, bottom, rise):
+    center, radius = (left + right) / 2, (right - left) / 2
+    arc = [(center + radius * t, bottom + rise * (1 - t * t)) for t in (-1, -.75, -.5, -.25, 0, .25, .5, .75, 1)]
+    for (a, h0), (b, h1) in zip(arc, arc[1:]):
+        part.face([(start, a, h0), (end, a, h0), (end, b, h1), (start, b, h1)], "B8C1C2", (0, 0, 1))
+        part.face([(start, a, h0 - .10), (end, a, h0 - .10), (end, b, h1 - .10), (start, b, h1 - .10)],
+                  "727B78", (0, 0, -1))
+        for u in (start, end):
+            part.beam((u, a, h0 - .04), (u, b, h1 - .04), .105, .15, silver)
+
+
+def shelter_v(part, u0, u1, v0, v1, ground, eave, rise):
+    mid = (u0 + u1) / 2
+    for a, ha, b, hb in ((u0, eave, mid, eave + rise), (mid, eave + rise, u1, eave)):
+        part.prism([(a, v0, ha - .13), (a, v1, ha - .13), (b, v1, hb - .13), (b, v0, hb - .13)],
+                   [(a, v0, ha), (a, v1, ha), (b, v1, hb), (b, v0, hb)], "B9BFC0")
+    bays = max(1, round((v1 - v0) / 4.7))
+    for u in (u0 + .17, u1 - .17):
+        for i in range(bays + 1):
+            v = v0 + .24 + (v1 - v0 - .48) * i / bays
+            part.box(u - .075, u + .075, v - .075, v + .075, ground, eave, "778481")
+    part.box(u0, u1, v0, v1, ground - .06, ground + .09, "A9AEAA")
+
+
+def text_face(part, value, u, v, h, height, sign, font, color=ink):
     curve = bpy.data.curves.new("Station sign typesetting", "FONT")
     curve.body = value
     if font:
@@ -250,32 +403,88 @@ def text_face(part, value, u, v, h, height, sign, font):
     mid_x, mid_y = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
     vertices = [(u, v - sign * (p.x - mid_x) * scale, h + (p.y - mid_y) * scale) for p in points]
     for tri in mesh.loop_triangles:
-        part.face([vertices[i] for i in tri.vertices], ink, (sign, 0, 0))
+        part.face([vertices[i] for i in tri.vertices], color, (sign, 0, 0))
     obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh_clear()
     bpy.data.objects.remove(obj, do_unlink=True)
     bpy.data.curves.remove(curve)
 
 
+def deck_rail(part, a, b, floor, color):
+    a, b = Vector(a), Vector(b)
+    axis = b - a
+    sections = max(1, round(axis.length / 1.85))
+    for i in range(sections):
+        p, q = a + axis * (i / sections), a + axis * ((i + 1) / sections)
+        across = Vector((axis.y, -axis.x)).normalized()
+        part.prism(
+            [(*r, floor + .10) for r in (p, q, q + across * .04, p + across * .04)],
+            [(*r, floor + .80) for r in (p, q, q + across * .04, p + across * .04)],
+            color,
+        )
+        part.box(p.x - .037, p.x + .037, p.y - .037, p.y + .037, floor, floor + 1.26, frame)
+    for h in (floor + .82, floor + 1.24):
+        part.beam((*a, h), (*b, h), .065, .058, silver)
+
+
 def transfer_deck(part):
-    # The surveyed east deck runs across the forecourt. Dress its existing
-    # slab; its two access paths and the roads below keep their original mesh.
-    u0, v = world_uv(145.8, 41.98)
-    u1, _ = world_uv(179.55, 39.78)
-    part.box(u0, u1, v - 2.5, v + 2.5, 25.55, 25.65, sand)
-    for side in (-1, 1):
-        edge = v + side * 2.36
-        part.box(u0, u1, edge - 0.06, edge + 0.06, 26.57, 26.69, silver)
-        part.box(u0, u1, edge - 0.04, edge + 0.04, 26.0, 26.08, frame)
-        for j in range(9):
-            u = u0 + 0.25 + (u1 - u0 - 0.5) * j / 8
-            part.box(u - 0.07, u + 0.07, edge - 0.07, edge + 0.07, 25.65, 26.69, frame)
-    roof_cap(part, u0 - 0.1, u1 + 0.12, v, 1.96, 28.25, 0.57)
-    for j in range(7):
-        u = u0 + 0.30 + (u1 - u0 - 0.60) * j / 6
+    # Main span and the two surveyed south stair/elevator landings.
+    start, end, floor = 84.87, 127.08, concourse_floor
+    left, right = -3.49, 2.39
+    sidewalks = [(start, end, left, right), (97.98, 101.02, right, 5.24),
+                 (119.60, 123.97, right, 5.24), (98.27, 101.47, -8.91, left)]
+    for u0, u1, v0, v1 in sidewalks:
+        part.box(u0, u1, v0, v1, floor - .89, floor, "BDC0BA")
+        for side, v in ((-1, v0), (1, v1)):
+            wall_v(part, v + side * .018, u0, u1, floor - .64, floor - .51, side, "8A9495")
+    deck_rail(part, (start, left), (98.27, left), floor, deck_glass)
+    deck_rail(part, (101.47, left), (end, left), floor, deck_glass)
+    for u0, u1 in ((start, 97.98), (101.02, 119.60), (123.97, end)):
+        deck_rail(part, (u0, right), (u1, right), floor, deck_glass)
+    for u0, u1, v0, v1 in sidewalks[1:]:
+        near, far = (v0, v1) if v0 >= 0 else (v1, v0)
+        deck_rail(part, (u0, near), (u0, far), floor, deck_glass)
+        deck_rail(part, (u1, near), (u1, far), floor, deck_glass)
+    part.box(start + .2, end - .2, -.72, -.49, floor + .008, floor + .028, "DDB969")
+    for u in range(86, 127, 2):
+        part.face([(u, left + .14, floor + .015), (u + .33, left + .14, floor + .015),
+                   (u + .33, right - .13, floor + .015), (u, right - .13, floor + .015)],
+                  "A3A8A6", (0, 0, 1))
+
+    roof_profile = [(v, floor + rise) for v, rise in
+                    ((-3.14, 2.77), (-2.46, 3.03), (-1.52, 3.27),
+                     (-.54, 3.36), (.42, 3.27), (1.36, 3.03), (2.04, 2.77))]
+    for i, ((a, h0), (b, h1)) in enumerate(zip(roof_profile, roof_profile[1:])):
+        color = roof if i in (0, 2, 3, 5) else "AEC5CE"
+        part.face([(start, a, h0), (end, a, h0), (end, b, h1), (start, b, h1)], color, (0, 0, 1))
+        part.face([(start, a, h0 - .07), (end, a, h0 - .07), (end, b, h1 - .07), (start, b, h1 - .07)],
+                  color, (0, 0, -1))
+    for i in range(10):
+        u = start + .24 + (end - start - .48) * i / 9
+        for (a, h0), (b, h1) in zip(roof_profile, roof_profile[1:]):
+            part.beam((u, a, h0 - .07), (u, b, h1 - .07), .10, .15, silver)
+        for v in (-3.14, 2.04):
+            part.box(u - .075, u + .075, v - .075, v + .075, floor, floor + 2.80, chalk)
+    for u in (87.1, 98.94, 111.43):
+        round_post(part, u, -.52, .37, 16.40, floor - .48, "7B8585")
+        part.box(u - .51, u + .51, -1.08, .04, 16.41, 16.60, "9CA3A3")
+    for u0, u1 in ((98.21, 100.84), (120.36, 123.65)):
+        stairs_v(part, u0, u1, 22.24, 5.11, 16.54, floor, 36)
+    # Glass lift enclosures at the mapped east end, with recessed glazing.
+    for u, v in ((100.02, -7.1), (124.23, 4.84)):
+        part.box(u - 1.19, u + 1.19, v - 1.16, v + 1.16, 16.44, 24.1, silver)
         for side in (-1, 1):
-            edge = v + side * 1.70
-            part.box(u - 0.10, u + 0.10, edge - 0.10, edge + 0.10, 25.65, 28.28, chalk)
-            part.beam((u, edge, 27.71), (u, edge - side * 0.54, 28.3), 0.10, 0.10, frame)
+            front = u + side * 1.203
+            wall_u(part, front, v - .95, v + .95, 16.72, 23.92, side, ink)
+            for i in range(4):
+                h = 16.86 + i * 1.755
+                wall_u(part, front + side * .017, v - .86, v + .86, h, h + 1.67, side, glass[2 + i % 2])
+        part.box(u - 1.28, u + 1.28, v - 1.25, v + 1.25, 24.08, 24.30, roof)
+
+
+def round_post(part, u, v, radius, bottom, top, color):
+    ring = [(u + radius * math.cos(i * math.tau / 12), v + radius * math.sin(i * math.tau / 12))
+            for i in range(12)]
+    part.prism([(x, y, bottom) for x, y in ring], [(x, y, top) for x, y in ring], color)
 
 
 def platform_cap(part, start, end, width, base):
@@ -401,12 +610,15 @@ def reference_city(material):
         obj = city.object(material)
         obj.name = f"PLATEAU 2020 · {entry['name']}"
         obj.hide_select = True
+        if entry["name"] == "Mesh-001":
+            obj.hide_set(True)
 
 
 def build_editable_source():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     font_paths = [
         args.font,
+        Path("C:/Windows/Fonts/YuGothB.ttc"),
         Path("C:/Windows/Fonts/NotoSansJP-VF.ttf"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         Path("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc"),
@@ -415,17 +627,12 @@ def build_editable_source():
     if not font_path:
         raise FileNotFoundError("Supply a Japanese typeface with --font for the 岡崎駅 station sign.")
     kanji = bpy.data.fonts.load(str(font_path))
-    material = bpy.data.materials.new("Station paint and glazing")
-    material.use_nodes = True
-    material.use_backface_culling = True
-    bsdf = material.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Roughness"].default_value = 0.72
-    color = material.node_tree.nodes.new("ShaderNodeVertexColor")
-    color.layer_name = "Paint"
-    material.node_tree.links.new(color.outputs["Color"], bsdf.inputs["Base Color"])
-
+    material = paint_material("Painted aluminum and masonry", .70, .04)
+    glazing = paint_material("Tinted reflective glazing", .25, .18)
     concourse = Part(ARCHITECTURE[0])
-    bridge(concourse, kanji)
+    bridge(concourse)
+    west_pavilion(concourse, kanji)
+    east_pavilion(concourse, kanji)
     deck = Part(ARCHITECTURE[1])
     transfer_deck(deck)
     platforms = Part(ARCHITECTURE[2])
@@ -469,11 +676,16 @@ def build_editable_source():
         platform_sides(platforms, footprint, roof_h, ground)
     clock = Part(CLOCK)
     plaza_clock(clock)
-    for part in (concourse, deck, platforms, clock):
-        part.object(material)
+    concourse.object(material, glazing)["replacesPlateauStation"] = True
+    deck.object(material, glazing)
+    platforms.object(material)
+    clock.object(material)
     reference_city(material)
     bpy.context.scene["Survey reference"] = manifest["source"]
     bpy.context.scene["Survey source"] = "https://www.mlit.go.jp/plateau/"
+    bpy.context.scene["Facade reference"] = "https://machi-ga.com/23_aichi/okazaki-okazakist.html"
+    bpy.context.scene["Deck reference"] = "https://www.city.okazaki.lg.jp/shisei/machi/1005061/1002812/1002829/1002846/1002845.html"
+    bpy.context.scene["Design analysis"] = "Gemini 4 Carbon compared six exterior photographs. Geometry follows the PLATEAU survey."
     bpy.data.fonts.remove(kanji)
     for area in bpy.context.screen.areas:
         if area.type == "VIEW_3D":
@@ -486,6 +698,19 @@ def build_editable_source():
     args.blend.parent.mkdir(parents=True, exist_ok=True)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=str(args.blend.resolve()), compress=True)
+
+
+def paint_material(name, roughness, metallic):
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    material.use_backface_culling = True
+    bsdf = material.node_tree.nodes.get("Principled BSDF")
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    color = material.node_tree.nodes.new("ShaderNodeVertexColor")
+    color.layer_name = "Paint"
+    material.node_tree.links.new(color.outputs["Color"], bsdf.inputs["Base Color"])
+    return material
 
 
 def export_landmark():
@@ -522,6 +747,7 @@ def export_landmark():
     bpy.ops.export_scene.gltf(
         filepath=str(args.glb.resolve()),
         export_format="GLB",
+        export_extras=True,
         use_selection=True,
         export_vertex_color="MATERIAL",
         export_animations=False,

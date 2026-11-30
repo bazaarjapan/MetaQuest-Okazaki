@@ -1,5 +1,6 @@
 import { createAvatarLabel } from "./avatar-label.js";
 import { createStationLandmark } from "./station-landmark.js";
+import { createStationSurveyVisual } from "./station-survey.js";
 import { createCastleLandmark } from "./castle-landmark.js";
 import { createCastleGuide } from "./castle-guide.js";
 import { castleGuideCopy } from "./castle-guide-copy.js";
@@ -122,12 +123,19 @@ const state = {
 };
 let initialMovementInterrupted = false;
 const scene = new THREE.Scene();
+let stationSurveyVisual = null;
 const stationLandmark = createStationLandmark(scene, async () => {
   const [{ GLTFLoader }, data] = await Promise.all([
     import("three/addons/loaders/GLTFLoader.js"),
-    fetchChecked("/station/okazaki-station.glb", "buffer"),
+    fetchChecked("/station/okazaki-station.glb?v=concourse-2026", "buffer"),
   ]);
   return (await new GLTFLoader().parseAsync(data, "/station/")).scene;
+}, visible => {
+  if (visible && !stationSurveyVisual) {
+    stationSurveyVisual = createStationSurveyVisual(city.getObjectByName("Mesh-001"));
+  }
+  stationSurveyVisual?.setVisible(visible, quality.id !== "performance");
+  renderer.shadowMap.needsUpdate = true;
 });
 scene.background = new THREE.Color("#dce9ee");
 scene.fog = new THREE.Fog("#dce9ee", 800, 1700);
@@ -826,8 +834,11 @@ function applyRenderQuality() {
   }
   for (const mesh of city.children) {
     mesh.material.needsUpdate = true;
-    for (const child of mesh.children) child.visible = quality.id !== "performance";
+    for (const child of mesh.children) {
+      if (child.isLineSegments) child.visible = quality.id !== "performance";
+    }
   }
+  stationSurveyVisual?.setVisible(stationLandmark.getState().visible, quality.id !== "performance");
   applyRegionViewRange();
   resize();
 }
@@ -1703,6 +1714,7 @@ window.__okazaki = {
         colorVertices:mesh.geometry.attributes.fieldColor?.count??0,textured:Boolean(mesh.material.map)}))},
     ...state,
     stationLandmark: stationLandmark.getState(),
+    stationSurvey: stationSurveyVisual?.getState() ?? { hiddenTriangles: 0 },
     castleLandmark: castleLandmark.getState(),
     castleGuide: castleGuide.getState(),
     stationDistrict: stationDistrict.getState(),
