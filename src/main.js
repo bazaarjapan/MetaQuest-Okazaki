@@ -1096,7 +1096,11 @@ helpDialog.addEventListener("click", event => {
 $("#fullscreen").onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
-    else await viewport.requestFullscreen();
+    else {
+      await viewport.requestFullscreen();
+      adaptiveUi.close({ restoreFocus: false });
+      renderer.domElement.focus({ preventScroll: true });
+    }
   } catch {
     $("#status").textContent = "このブラウザーでは全画面表示を利用できません";
   }
