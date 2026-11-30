@@ -17,7 +17,10 @@ main, body[data-panel-open=true] main { grid-template-columns: minmax(0,1fr); }
 .observe-actions #open-workshop:disabled { background: #d8e5e1; color: #556e66; border-color: #c9d8d3; }
 .explore-tools h2 { margin: 0 0 8px; font-size: 15px; color: #173f46; }
 #panel-observe .question { margin-bottom: 0; }
-#viewpoints { grid-template-columns: repeat(3,minmax(0,1fr)); }
+#viewpoints { grid-template-columns: repeat(4,minmax(0,1fr)); }
+@media (max-width: 480px) {
+  #viewpoints { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
 #viewpoints .view { text-align: center; justify-content: center; min-height: 65px; }
 #viewpoints .view-number, #viewpoints .view-icon { display: none; }
 #control-panel .movement-note { font-size: 12px; line-height: 1.8; }

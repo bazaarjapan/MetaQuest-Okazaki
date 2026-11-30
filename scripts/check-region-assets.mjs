@@ -167,11 +167,49 @@ const kitTriangles = kitManifest.meshes.reduce((sum, mesh) => sum + kitManifest.
 assert.equal(kitTriangles, streetKitAsset.triangles);
 assert.ok(kitTriangles <= 6000 && streetKit.length <= 640000 && !kitManifest.images?.length);
 authoredModels.set("station/street-kit.glb", streetKitAsset.sha256);
+const { castleAsset } = await import("../src/castle-asset.js");
+const { castleBudget } = await import("../src/castle-landmark.js");
+assert.equal(castleAsset.file, "okazaki-castle.glb");
+const castle = await readFile(new URL(`station/${castleAsset.file}`, publicRoot));
+assert.equal(castle.length, castleAsset.bytes);
+assert.ok(castle.length <= castleBudget.bytes);
+assert.equal(castle.toString("utf8", 0, 4), "glTF");
+assert.equal(castle.readUInt32LE(4), 2);
+assert.equal(castle.readUInt32LE(8), castle.length);
+const castleJsonEnd = 20 + castle.readUInt32LE(12);
+const castleModel = JSON.parse(castle.toString("utf8", 20, castleJsonEnd));
+const castleNodes = castleModel.nodes.filter(node => node.mesh !== undefined);
+assert.ok(castleNodes.length >= 1 && castleNodes.length <= castleBudget.meshes);
+let castleTriangles = 0, castleDraws = 0;
+for (const node of castleNodes) {
+  for (const primitive of castleModel.meshes[node.mesh].primitives) {
+    assert.equal(primitive.mode ?? 4, 4, "Castle uses triangle primitives");
+    castleTriangles += castleModel.accessors[primitive.indices ?? primitive.attributes.POSITION].count / 3;
+    castleDraws++;
+  }
+}
+assert.ok(Number.isInteger(castleTriangles) && castleTriangles > 0 && castleTriangles <= castleBudget.triangles);
+assert.ok(castleDraws <= castleBudget.meshes, "Castle material drawing stays within budget");
+assert.equal(castleTriangles, castleAsset.triangles);
+assert.ok(castleModel.buffers.every(buffer => buffer.uri === undefined), "Castle buffers stay inside the GLB");
+assert.ok((castleModel.images ?? []).every(image => image.uri === undefined && Number.isInteger(image.bufferView)),
+  "Castle textures stay inside the GLB");
+let castleDecodedBytes = 0;
+for (const image of castleModel.images ?? []) {
+  const view = castleModel.bufferViews[image.bufferView], offset = castleJsonEnd + 8 + (view.byteOffset ?? 0);
+  assert.equal(view.buffer, 0);
+  assert.ok(offset + view.byteLength <= castle.length);
+  const { width, height } = await sharp(castle.subarray(offset, offset + view.byteLength)).metadata();
+  assert.ok(width > 0 && height > 0 && width <= 2048 && height <= 2048);
+  castleDecodedBytes += Math.ceil(width * height * 16 / 3); // RGBA8 with mipmaps
+}
+assert.ok(castleDecodedBytes <= 16 * 1024 * 1024, "Castle textures stay within the decoded memory budget");
+authoredModels.set(`station/${castleAsset.file}`, castleAsset.sha256);
 for (const cell of district.tiles) {
   assert.match(cell.file, /^r[0-7]-c[0-7]\.glb$/);
   authoredModels.set("station/district/" + cell.file, cell.sha256);
 }
-assert.equal(authoredModels.size, 66, "Station, street kit, and 64 distinct district cells");
+assert.equal(authoredModels.size, 67, "Station, castle, street kit, and 64 distinct district cells");
 let publicFiles = 0;
 async function auditPublic(directory, prefix = "") {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -208,6 +246,7 @@ console.log(JSON.stringify({
   ok: true,
   building: { tiles: building.tiles.length, triangles: buildingTriangles, vertices: buildingVertices, bytes: buildingBytes, maxAssetBytes: maxBuildingAssetBytes, maxQuantizationErrorMeters, normalizedNormalLength: [minNormalLength, maxNormalLength] },
   terrain: { tiles: terrain.tiles.length, triangles: terrainTriangles, geometryBytes: terrainBytes, photoBytes, publicTemplateY: 0, heightMode: terrain.heightMode, publiclyPackagedDem: false },
+  castle: { bytes: castle.length, triangles: castleTriangles, draws: castleDraws, decodedTextureBytes: castleDecodedBytes },
   publicFiles,
   auditedPublicRoot: fileURLToPath(publicRoot),
 }));
