@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { describeWorkLocation, exhibitTitle } from "../src/workshop-presentation.js";
+import { normalizeStudentLoginId, normalizeStudentPassword, validStudentLoginId, validStudentPassword } from "../src/student-credentials.js";
 
 // Execute the actual DOM UI module, omitting only its CSS/import declarations.
 // No client or Google behavior is implicitly invoked by initial rendering.
@@ -18,13 +19,14 @@ function harness(initial, retry, extraClient = {}, loadIdentity) {
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = [...nodes]; }
     setAttribute(name, value) { this[name] = value; }
+    removeAttribute(name) { delete this[name]; }
     addEventListener(type, callback) { this.listeners.set(type, callback); }
     removeEventListener(type) { this.listeners.delete(type); }
     click() { if (!this.disabled) this.listeners.get("click")?.(); }
     showModal() { this.open = true; }
     close() { this.open = false; this.listeners.get("close")?.(); }
     remove() { this.isConnected = false; }
-    focus() {}
+    focus() { document.activeElement = this; }
     select() {}
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
     querySelectorAll(selector) {
@@ -47,13 +49,14 @@ function harness(initial, retry, extraClient = {}, loadIdentity) {
     ...extraClient,
   };
   const context = vm.createContext({ document, URL, location: { href: "https://example.test/", origin: "https://example.test" },
-    describeWorkLocation, exhibitTitle,
+    describeWorkLocation, exhibitTitle, normalizeStudentLoginId, normalizeStudentPassword, validStudentLoginId, validStudentPassword,
     parseSchoolInvite: () => null, schoolInviteURL: () => "https://example.test/#join=ABCDEFGHIJKL",
     createGoogleIdentityLoader: () => async () => { gisLoads++; if (loadIdentity) return loadIdentity(); throw Error("Google must stay lazy"); } });
   vm.runInContext(`${source}\nthis.createTestUI = createSchoolUI;`, context);
   const ui = context.createTestUI({ client, button });
   const find = id => document.querySelector(`#${id}`);
-  return { ui, find, calls, emit(next, event) { state = next; listener(state, event); }, get gisLoads() { return gisLoads; } };
+  return { ui, find, calls, emit(next, event) { state = next; listener(state, event); },
+    get focused() { return document.activeElement; }, get gisLoads() { return gisLoads; } };
 }
 const guest = { configured: false, user: null, world: null, worlds: [], snapshots: [], participants: [], objects: [],
   connection: "guest", error: "school_unavailable" };
@@ -72,20 +75,76 @@ test("student login submits four digits as text and accepts prior issued passwor
     loginStudent: async (id, password) => submitted.push([id, password]),
   });
   await h.ui.open("student");
-  const field = h.find("student-password"), form = h.find("student-login-panel");
-  const valid = new RegExp(`^(?:${field.pattern})$`, "v");
+  const id = h.find("student-login-id"), field = h.find("student-password");
+  const form = h.find("student-login-panel"), status = h.find("school-status");
+  const submit = () => form.listeners.get("submit")({ preventDefault() {} });
+  assert.equal(form.noValidate, true);
   assert.equal(field.type, "password");
   assert.equal(field.inputMode, "numeric");
   assert.equal(field.autocomplete, "current-password");
-  assert.ok(valid.test("0042") && valid.test("００４２") && valid.test("T".repeat(24)));
-  assert.ok(!valid.test("042") && !valid.test("00042") && !valid.test("0A42"));
-  h.find("student-login-id").value = "fixture-user";
-  for (const value of ["0042", "００４２", "T".repeat(24)]) {
-    field.value = value;
-    form.listeners.get("submit")({ preventDefault() {} }); await tick();
+  id.value = "s1";
+  field.value = "0042";
+  submit();
+  assert.match(status.textContent, /ID.*数字は2桁/);
+  assert.equal(id["aria-invalid"], "true");
+  assert.equal(h.focused, id);
+  id.value = "　Ｓ０１　";
+  id.listeners.get("input")();
+  assert.equal(id["aria-invalid"], undefined);
+  for (const invalid of ["042", "00042", "0A42"]) {
+    field.value = invalid;
+    submit();
+    assert.match(status.textContent, /数字4桁.*先頭の0/);
+    assert.equal(field["aria-invalid"], "true");
+    assert.equal(h.focused, field);
   }
-  assert.deepEqual(submitted, [["fixture-user", "0042"], ["fixture-user", "0042"], ["fixture-user", "T".repeat(24)]]);
+  assert.deepEqual(submitted, []);
+
+  for (const value of ["0042", " ００４２　", "AbCdEfGhIj0123456789_-Zz"]) {
+    field.value = value;
+    field.listeners.get("input")();
+    submit(); await tick();
+  }
+  assert.deepEqual(submitted, [["s01", "0042"], ["s01", "0042"], ["s01", "AbCdEfGhIj0123456789_-Zz"]]);
   assert.equal(field.value, "");
+  h.ui.destroy();
+});
+
+test("student login keeps its dialog through failed admission and retries until the live world connects", async () => {
+  const initial = { ...guest, configured: true, singleClassroom: true, error: null };
+  const user = { id: "student", role: "student", name: "生徒01", color: "#4a90e2" };
+  const signedIn = { ...initial, user, connection: "idle" };
+  const connecting = { ...signedIn, world: { id: "room", name: "共同教室" }, connection: "connecting" };
+  let retries = 0;
+  const h = harness(initial, async () => initial, {
+    async loginStudent() {
+      h.emit(signedIn, "auth");
+      h.emit({ ...signedIn, error: "classroom_not_ready" }, "error");
+    },
+    async enterClassroom() { retries++; h.emit(connecting, "connection"); },
+  });
+  await h.ui.open("student");
+  h.find("student-login-id").value = "s01";
+  h.find("student-password").value = "0042";
+  h.find("student-login-panel").listeners.get("submit")({ preventDefault() {} });
+  await tick();
+  assert.equal(h.ui.isOpen(), true);
+  assert.match(h.find("school-status").textContent, /先生がログインすると/);
+  assert.equal(h.find("school-classroom-enter").disabled, false);
+
+  h.find("school-classroom-enter").click(); await tick();
+  assert.equal(h.ui.isOpen(), true);
+  assert.match(h.find("school-status").textContent, /ログインしました.*ワールドに接続/);
+  assert.equal(h.find("school-classroom-enter").disabled, true);
+  h.emit({ ...connecting, connection: "offline", error: "connection_lost" }, "connection");
+  assert.equal(h.ui.isOpen(), true);
+  assert.match(h.find("school-status").textContent, /通信が切れました/);
+  assert.equal(h.find("school-classroom-enter").disabled, false);
+
+  h.find("school-classroom-enter").click(); await tick();
+  h.emit({ ...connecting, connection: "connected" }, "room");
+  assert.equal(retries, 2);
+  assert.equal(h.ui.isOpen(), false);
   h.ui.destroy();
 });
 
