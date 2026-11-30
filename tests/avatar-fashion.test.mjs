@@ -79,4 +79,3 @@ test("new avatar styles have distinct instanced silhouettes and keep the shared 
   avatar.setDesign(legacyDesign);
   assert.deepEqual(transforms(avatar), legacyTransforms);
 });
-
