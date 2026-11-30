@@ -15,6 +15,7 @@ function readonlySnapshotFactory() {
 }
 const codePattern = /^[A-Z0-9_-]{12}$/i;
 const idPattern = /^[a-f0-9-]{36}$/;
+const invalidRoomSocket = 4000; // Browser-initiated closes use the application range.
 export function poseSendIntervalMs(participantCount) {
   return participantCount >= 12 ? 250 : 125;
 }
@@ -105,7 +106,8 @@ export function createSchoolClient(options = {}) {
       return binary ? await response.arrayBuffer() : await response.json();
     } catch (error) {
       if (error.name === "AbortError") throw new SchoolClientError("request_timeout");
-      throw error;
+      if (error instanceof SchoolClientError) throw error;
+      throw new SchoolClientError("school_unavailable");
     } finally { clearTimer(timer); }
   }
   function assertUser() { if (!state.user) throw new SchoolClientError("login_required", 401); }
@@ -114,18 +116,20 @@ export function createSchoolClient(options = {}) {
     if (epoch !== authEpoch || room !== roomEpoch || state.world?.id !== worldId) throw new SchoolClientError("room_changed");
   }
   async function loadWorlds(epoch = authEpoch) {
-    const result = await request("/api/worlds");
     if (epoch !== authEpoch) return;
-    state.worlds = Array.isArray(result.worlds) ? result.worlds : []; emit("worlds");
-    if (state.singleClassroom && state.user && !state.user.namePending && !state.world) {
-      try { await enterClassroom(); }
-      catch (error) {
-        // Admission is not authentication. Keep a valid account/CSRF so a full
-        // classroom or temporary entry failure still permits logout and retry.
-        // A real 401 is already fenced and signed out by request().
-        if (epoch === authEpoch && state.user) {
-          state.error = error.code ?? "school_unavailable"; emit("error");
-        }
+    if (!state.singleClassroom) {
+      const result = await request("/api/worlds");
+      if (epoch !== authEpoch) return;
+      state.worlds = Array.isArray(result.worlds) ? result.worlds : []; emit("worlds");
+      return;
+    }
+    if (!state.user || state.user.namePending || state.world) return;
+    try { await enterClassroom(); }
+    catch (error) {
+      // Admission failures leave a valid account available for retry or sign-out.
+      // request() already invalidates a session on an authoritative 401.
+      if (epoch === authEpoch && state.user) {
+        state.error = error.code ?? "school_unavailable"; emit("error");
       }
     }
   }
@@ -163,10 +167,13 @@ export function createSchoolClient(options = {}) {
       try {
         const result = await request("/api/config");
         if (epoch !== authEpoch) return getState();
+        const configChanged = state.configured !== (result.configured === true) ||
+          state.singleClassroom !== (result.singleClassroom === true);
         state.configured = result.configured === true;
         state.singleClassroom = result.singleClassroom === true;
         clientId = typeof result.googleClientId === "string" ? result.googleClientId : null;
-        if (state.configured && clientId) {
+        if (state.configured) {
+          if (configChanged) { state.error = null; emit("config"); }
           await refreshSession();
           complete = epoch === authEpoch && !state.error;
         }
@@ -214,8 +221,14 @@ export function createSchoolClient(options = {}) {
     try { await refreshSession(); } catch { /* No local edit session survives sign-out. */ }
   }
   async function loginStudent(loginId, password) {
-    await init(); await refreshSession();
+    const cachedConfig = initialized && !initialized.pending;
+    await init();
+    if (!state.configured) throw new SchoolClientError(state.error ?? "school_not_configured", 503);
+    // A completed initialization may hold an expired challenge. A new or
+    // in-flight initialization already checks the browser's current session.
+    if (cachedConfig) await refreshSession();
     if (state.user) throw new SchoolClientError("already_logged_in");
+    if (!csrf) throw new SchoolClientError(state.error ?? "login_challenge_required");
     const epoch = authEpoch;
     const result = await request("/api/auth/student", { method: "POST", body: { loginId, password, csrf } });
     if (epoch !== authEpoch) throw new SchoolClientError("login_cancelled");
@@ -259,23 +272,32 @@ export function createSchoolClient(options = {}) {
     emit("room"); return result;
   }
   function connect(worldId, epoch, room) {
-    if (epoch !== authEpoch || room !== roomEpoch || !state.user || state.world?.id !== worldId) return;
+    const activeRoom = () => epoch === authEpoch && room === roomEpoch && state.user && state.world?.id === worldId;
+    if (!activeRoom()) return;
     if (!WebSocketImpl) { state.connection = "offline"; state.error = "websocket_unavailable"; emit("connection"); return; }
     const address = new URL(`/api/worlds/${worldId}/socket`, origin); address.protocol = address.protocol === "https:" ? "wss:" : "ws:";
     let live;
     try { live = new WebSocketImpl(address.href); } catch { scheduleReconnect(); return; }
-    socket = live; state.connection = retry ? "reconnecting" : "connecting"; emit("connection");
-    const current = () => live === socket && epoch === authEpoch && room === roomEpoch;
-    openingTimer = setTimer(() => { if (current() && state.connection !== "connected") live.close(1011, "state timed out"); }, 12000);
+    socket = live; state.connection = retry ? "reconnecting" : "connecting";
+    const current = () => live === socket && activeRoom();
+    let retryRequested = false;
+    function closeForRetry(reason) {
+      retryRequested = true;
+      live.close(invalidRoomSocket, reason);
+    }
+    openingTimer = setTimer(() => { if (current() && state.connection !== "connected") closeForRetry("state timed out"); }, 12000);
     function scheduleReconnect() {
-      if (epoch !== authEpoch || room !== roomEpoch || !state.user || retry >= 6) { state.connection = "offline"; state.error = "connection_lost"; emit("connection"); return; }
-      state.connection = "reconnecting"; emit("connection");
+      if (!activeRoom()) return;
+      if (retry >= 6) { state.connection = "offline"; state.error = "connection_lost"; emit("connection"); return; }
+      state.connection = "reconnecting";
       const delay = Math.min(15000, 1000 * 2 ** retry++);
       reconnectTimer = setTimer(async () => {
+        if (!activeRoom()) return;
         reconnectTimer = null;
         try { await refreshWorld(epoch, room, worldId); connect(worldId, epoch, room); }
-        catch (error) { if (epoch === authEpoch && room === roomEpoch) { state.error = error.code ?? "connection_lost"; scheduleReconnect(); } }
+        catch (error) { if (activeRoom()) { state.error = error.code ?? "connection_lost"; scheduleReconnect(); } }
       }, delay);
+      emit("connection");
     }
     live.onopen = () => {
       if (!current()) { live.close(); return; }
@@ -288,7 +310,7 @@ export function createSchoolClient(options = {}) {
       if (value.type === "state") {
         if (value.world?.id !== worldId || !Number.isSafeInteger(value.revision) || value.revision < 0 || value.revision < lastFullStateRevision) return;
         if (value.restoreCommit !== null && !(typeof value.restoreCommit === "string" && idPattern.test(value.restoreCommit))) {
-          live.close(1011, "invalid pose epoch"); return;
+          closeForRetry("invalid pose epoch"); return;
         }
         cancelMovementRecovery();
         applySnapshot(value); state.connection = "connected"; state.error = null; state.movementWarning = null; retry = 0;
@@ -383,14 +405,18 @@ export function createSchoolClient(options = {}) {
       if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
       for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError("connection_lost")); } pending.clear();
       cancelMovementRecovery(); state.participants = []; state.movementWarning = null;
+      // The room may acknowledge a client timeout with a normal close.
+      if (retryRequested && !(code === 1000 && reason === "connected in another tab")) { scheduleReconnect(); return; }
       if (code === 1000) { state.connection = "offline"; state.error = reason === "connected in another tab" ? "connected_elsewhere" : "connection_closed"; emit("connection"); return; }
       if (code === 1008) {
         state.connection = "offline"; state.error = "session_or_membership_expired"; emit("connection");
-        refreshWorld(epoch, room, worldId).then(() => scheduleReconnect()).catch((error) => {
-          if (epoch === authEpoch && room === roomEpoch) { clearRoom(error.code); state.error = error.code; emit("room"); }
+        if (!activeRoom()) return;
+        refreshWorld(epoch, room, worldId).then(scheduleReconnect).catch((error) => {
+          if (activeRoom()) { clearRoom(error.code); state.error = error.code; emit("room"); }
         });
       } else scheduleReconnect();
     };
+    emit("connection");
   }
   async function openWorld(worldId) {
     assertUser(); if (!idPattern.test(worldId)) throw new SchoolClientError("world_not_found");

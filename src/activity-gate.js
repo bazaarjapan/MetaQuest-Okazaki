@@ -24,9 +24,15 @@ export function createActivityGate({ documentTarget = document, windowTarget = w
     gate.hidden = next;
     for (const surface of surfaces) if (surface.inert === next) surface.inert = !next;
     if (!next) {
-      message.textContent = loadError ? `街を読み込めませんでした。${loadError}` : !state?.user ? "どちらの入り口から入りますか？" :
+      const text = loadError ? `街を読み込めませんでした。${loadError}` : !state?.user ? "どちらの入り口から入りますか？" :
         state.user.namePending ? "最初にみんなに見える名前を決めてください。名前を保存してワールドに接続すると操作できます。" :
-        !ready ? "街のデータを準備しています。接続が完了すると操作できます。" : "ワールドに接続中です。通信が戻るまで操作を停止しています。接続できない場合はアカウント画面で確認してください。";
+        state.error === "connected_elsewhere" ? "同じアカウントが別のタブや端末で使用されています。アカウント画面で接続を確認できます。" :
+        state.connection === "reconnecting" ? "ログイン済みです。ワールドに再接続しています。" :
+        state.connection === "offline" ? "ログイン済みです。アカウント画面からワールドに再接続してください。" :
+        state.connection === "connected" ? "街の3Dデータを読み込んでいます。準備ができると操作できます。" :
+        state.connection === "idle" ? "ログイン済みです。アカウント画面からワールドに接続できます。" :
+        "ログイン済みです。ワールドに接続しています。";
+      if (message.textContent !== text) message.textContent = text;
       if (!loadError && !state?.user && entryContents.get(button) !== undefined) {
         for (const item of buttons) if (item.innerHTML !== entryContents.get(item)) item.innerHTML = entryContents.get(item);
       } else button.textContent = loadError ? "ページを再読み込み" : !state?.user ? "ログイン" : state.user.namePending ? "名前を決める" : "アカウント・接続を確認";

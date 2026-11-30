@@ -17,7 +17,11 @@ function harness() {
   class FakeSocket {
     constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
     send(data) { if (this.readyState !== 1) throw new Error("closed"); this.sent.push(JSON.parse(data)); }
-    close(code = 1000, reason = "") { this.readyState = 3; this.onclose?.({ code, reason }); }
+    close(code = 1000, reason = "") {
+      if (code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException("Invalid close code", "InvalidAccessError");
+      this.remoteClose(...(this.closeReply ?? [code, reason]));
+    }
+    remoteClose(code, reason = "") { this.readyState = 3; this.onclose?.({ code, reason }); }
     open(id = WORLD) { this.readyState = 1; this.onopen?.(); this.message({ type: "state", ...snapshot(id) }); }
     message(data) { this.onmessage?.({ data: JSON.stringify(data) }); }
   }
@@ -50,6 +54,7 @@ test("single classroom reconnects a signed-in teacher automatically without an i
   h.routes.set("POST /api/classroom/enter",()=>h.response({world:world()}));
   await h.client.init();assert.equal(h.client.getState().world.id,WORLD);
   assert.equal(h.sockets.length,1);h.sockets[0].open();assert.equal(h.client.getState().connection,"connected");
+  assert.ok(!h.calls.some(call => call.path === "/api/worlds"));
   assert.equal(h.calls.filter(call=>call.path==="/api/classroom/enter").length,1);h.client.destroy();
 });
 test("student password flow requires nickname before auto-entry and keeps credentials out of public state",async()=>{
@@ -60,6 +65,7 @@ test("student password flow requires nickname before auto-entry and keeps creden
   h.routes.set("PATCH /api/avatar",()=>h.response({user:{...USER,role:"student",name:"まちの人"}}));
   await h.client.loginStudent("s-test000001","test-only-password");
   assert.equal(h.client.getState().user.namePending,true);assert.equal(h.client.getState().world,null);
+  assert.ok(!h.calls.some(call => ["/api/worlds", "/api/classroom/enter"].includes(call.path)));
   assert.ok(!JSON.stringify(h.client.getState()).includes("test-only-password"));
   await h.client.updateAvatar({name:"まちの人"}); assert.equal(h.client.getState().world.id,WORLD);h.client.destroy();
 });
@@ -91,6 +97,48 @@ test("returning student restores server work without submitting a new name",asyn
   assert.equal(h.client.getState().user.name,"まちの人");
   assert.deepEqual(h.client.getState().objects,saved.objects);assert.deepEqual(h.client.getState().assets,saved.assets);
   assert.ok(!h.calls.some(call=>call.path==="/api/avatar"));
+  assert.deepEqual(h.calls.map(call => call.path), ["/api/config", "/api/session", "/api/auth/student",
+    "/api/classroom/enter", `/api/worlds/${WORLD}/state`]);
+  h.client.destroy();
+});
+
+test("classroom configuration reaches the student entry before its session response", async () => {
+  const h = harness(), session = deferred(), configEvents = [];
+  h.routes.set("GET /api/config", h.response({ configured: true, singleClassroom: true }));
+  h.routes.set("GET /api/session", () => session.promise);
+  h.routes.set("POST /api/auth/student", options => {
+    assert.equal(options.headers["X-CSRF-Token"], "fixture-challenge");
+    return h.response({ user: { ...USER, role: "student", namePending: true }, csrf: "fixture-session" });
+  });
+  h.client.subscribe((state, event) => { if (event === "config") configEvents.push(state); });
+  const boot = h.client.init();
+  await tick();
+  assert.equal(configEvents.length, 1);
+  assert.equal(configEvents[0].configured, true);
+  assert.equal(configEvents[0].singleClassroom, true);
+  const login = h.client.loginStudent("s01", "0042");
+  await tick();
+  assert.deepEqual(h.calls.map(call => call.path), ["/api/config", "/api/session"]);
+  session.resolve(h.response({ user: null, csrf: "fixture-challenge" }));
+  await Promise.all([boot, login]);
+  assert.deepEqual(h.calls.map(call => call.path), ["/api/config", "/api/session", "/api/auth/student"]);
+  h.client.destroy();
+});
+
+test("student login stops before posting credentials when configuration or CSRF is unavailable", async () => {
+  const unconfigured = harness();
+  unconfigured.routes.set("GET /api/config", unconfigured.response({ configured: false, singleClassroom: true }));
+  await assert.rejects(unconfigured.client.loginStudent("s01", "0042"), { code: "school_not_configured" });
+  assert.deepEqual(unconfigured.calls.map(call => call.path), ["/api/config"]);
+  unconfigured.client.destroy();
+
+  const h = harness();
+  h.routes.set("GET /api/session", h.response({ user: null }));
+  await assert.rejects(h.client.loginStudent("s01", "0042"), { code: "login_challenge_required" });
+  assert.deepEqual(h.calls.map(call => call.path), ["/api/config", "/api/session"]);
+  h.routes.set("GET /api/session", () => { throw new TypeError("fixture transport error"); });
+  await assert.rejects(h.client.loginStudent("s01", "0042"), { code: "school_unavailable" });
+  assert.ok(!h.calls.some(call => call.path === "/api/auth/student"));
   h.client.destroy();
 });
 
@@ -289,7 +337,7 @@ test("20 moving participants cap broadcasts at 4Hz and a rejected final stop is 
   // After restore and reconnect the same coordinates still need sharing.
   ws.message({ type: "state", ...snapshot(WORLD, 2), restoreCommit: ASSET, participants });
   assert.equal(h.client.sendPose(pose), true); assert.equal(ws.sent.at(-1).restoreCommit, ASSET);
-  ws.close(1006);
+  ws.remoteClose(1006);
   await [...h.timers.values()].find(timer => timer.delay === 1000).fn();
   const reconnected = h.sockets.at(-1);
   reconnected.readyState = 1; reconnected.onopen();
@@ -335,6 +383,7 @@ test("missing or malformed live pose epoch closes the socket before accepting a 
   for (const marker of [undefined, "not-a-restore-id", 7]) {
     const h = harness(); await h.authenticate(); await h.client.openWorld(WORLD);
     const ws = h.sockets[0]; ws.readyState = 1; ws.onopen?.();
+    ws.closeReply = [1000, "disconnected"];
     ws.message({ type: "state", ...snapshot(), restoreCommit: marker });
     assert.equal(ws.readyState, 3); assert.equal(h.client.getState().snapshotSeq, 0);
     assert.equal(h.client.sendPose({ position: [1, 2, 3], yaw: 0 }), false);
@@ -442,9 +491,37 @@ test("a delayed upload cannot contaminate the next room's assets", async () => {
 test("1000 duplicate-device close never reconnects indefinitely; unexpected close is bounded backoff", async () => {
   const h = harness(); await h.join(); h.sockets[0].close(1000, "connected in another tab");
   assert.equal(h.client.getState().error, "connected_elsewhere"); assert.equal(h.timers.size, 0); h.client.destroy();
-  const other = harness(); await other.join(); other.sockets[0].close(1006);
+  const other = harness(); await other.join(); other.sockets[0].remoteClose(1006);
   assert.equal(other.client.getState().connection, "reconnecting"); assert.equal([...other.timers.values()][0].delay, 1000);
   other.client.leaveWorld(); assert.equal(other.timers.size, 0); other.client.destroy();
+});
+test("a socket with no initial snapshot closes with a browser-valid code and reconnects", async () => {
+  const h = harness(); await h.authenticate(); await h.client.openWorld(WORLD);
+  const slow = h.sockets[0]; slow.readyState = 1; slow.onopen();
+  slow.closeReply = [1000, "disconnected"];
+  const timeout = [...h.timers.values()].find(timer => timer.delay === 12000);
+  assert.ok(timeout); timeout.fn();
+  assert.equal(slow.readyState, 3);
+  assert.equal(h.client.getState().connection, "reconnecting");
+  const retry = [...h.timers.entries()].find(([, timer]) => timer.delay === 1000);
+  assert.ok(retry); h.timers.delete(retry[0]); await retry[1].fn();
+  assert.equal(h.sockets.length, 2); h.sockets[1].open();
+  assert.equal(h.client.getState().connection, "connected");
+  assert.equal(h.client.getState().snapshotSeq, 1);
+  assert.equal(h.timers.size, 0); h.client.destroy();
+});
+
+test("a recovered membership read cannot reschedule a room abandoned by its listener", async () => {
+  const h = harness(); await h.join();
+  h.client.subscribe((state, event) => {
+    if (event === "room" && state.world?.id === WORLD && state.connection === "offline") h.client.leaveWorld();
+  });
+  h.sockets[0].remoteClose(1008);
+  await tick();
+  assert.equal(h.client.getState().world, null);
+  assert.equal(h.client.getState().connection, "idle");
+  assert.equal(h.client.getState().error, null);
+  assert.equal(h.timers.size, 0); h.client.destroy();
 });
 test("logout rejects pending edit and clears all local identity/object state", async () => {
   const h = harness(); await h.join(); const pending = h.client.editObject("object.create", { assetId: ASSET }); await tick();
@@ -469,7 +546,7 @@ test("ack timeout rejects and rereads state, never resubmits an ambiguous mutati
 test("reconnect generation prevents a delayed old-room read from reopening after leave", async () => {
   const h = harness(); await h.join(); const slow = deferred();
   h.routes.set(`GET /api/worlds/${WORLD}/state`, () => slow.promise);
-  h.sockets[0].close(1006); const retry = [...h.timers.values()].find((item) => item.delay === 1000); assert.ok(retry);
+  h.sockets[0].remoteClose(1006); const retry = [...h.timers.values()].find((item) => item.delay === 1000); assert.ok(retry);
   const reopening = retry.fn(); h.client.leaveWorld(); slow.resolve(h.response(snapshot(WORLD)));
   await reopening; assert.equal(h.sockets.length, 1); assert.equal(h.client.getState().world, null); h.client.destroy();
 });

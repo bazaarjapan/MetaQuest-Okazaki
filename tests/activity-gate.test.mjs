@@ -28,6 +28,9 @@ test("gate blocks world inputs but leaves login and name form operable, and relo
   assert.equal(dispatch("keydown",true),false);assert.equal(dispatch("click",true),false);
   gate.update({user:null});assert.match(button.textContent,/ログイン/);assert.ok(surfaces.every(s=>s.inert));
   gate.update({...connected,user:{namePending:true}});assert.match(button.textContent,/名前/);
+  gate.update({...connected,connection:"reconnecting"}, false);assert.match(message.textContent,/再接続しています/);
+  gate.update({...connected,connection:"offline",error:"connected_elsewhere"});assert.match(message.textContent,/別のタブや端末/);
+  gate.update(connected, false);assert.match(message.textContent,/街の3Dデータ/);
   gate.update(connected);assert.equal(gate.isAllowed(),true);assert.ok(node.hidden);assert.ok(surfaces.every(s=>!s.inert));assert.equal(dispatch("keydown"),false);
   gate.update({user:null});assert.equal(locks,1);assert.equal(gate.isAllowed(),false);assert.equal(dispatch("keydown"),true);
   gate.update({user:null});assert.equal(locks,1,"reset once per lock transition");

@@ -1,7 +1,8 @@
 import { fail, randomToken, sha256, publicAvatar, requireAvatarName, LIMITS } from "./school-common.mjs";
 import { first, run, all } from "./school-store.mjs";
 import { CLASSROOM_ID } from "./classroom-id.mjs";
-import { newStudentPin, validStudentLoginId, verifyStudentPassword } from "./student-pin.mjs";
+import { newStudentPin, verifyStudentPassword } from "./student-pin.mjs";
+import { normalizeStudentLoginId, normalizeStudentPassword, validStudentLoginId, validStudentPassword } from "../src/student-credentials.js";
 
 export async function enterClassroom(db, user, now) {
   if (user.role !== "teacher" && !await first(db, "SELECT user_id FROM school_student_credentials WHERE user_id=?", user.id)) fail(403, "student_id_required");
@@ -81,8 +82,11 @@ export async function resetStudent(db, user, id, pepper) {
   return { id, loginId: entry.login_id, password: key.password };
 }
 export async function authenticateStudent(db, value, now, bucket, pepper, beforeSession = async () => {}) {
-  const loginId = typeof value.loginId === "string" ? value.loginId.trim().toLowerCase() : "";
-  if (!validStudentLoginId(loginId) || typeof value.password !== "string" || value.password.length > 128) fail(401,"invalid_student_login");
+  if (typeof value.loginId !== "string" || value.loginId.length > 40 ||
+      typeof value.password !== "string" || value.password.length > 128) fail(401, "invalid_student_login");
+  const loginId = normalizeStudentLoginId(value.loginId);
+  const password = normalizeStudentPassword(value.password);
+  if (!validStudentLoginId(loginId)) fail(401, "invalid_student_login");
   const ipAttempt = await first(db, `INSERT INTO school_auth_limits(bucket,window_at,counter,expires_at) VALUES(?,?,1,?)
     ON CONFLICT(bucket) DO UPDATE SET counter=CASE WHEN window_at=excluded.window_at THEN counter+1 ELSE 1 END,
     window_at=excluded.window_at,expires_at=excluded.expires_at
@@ -99,7 +103,7 @@ export async function authenticateStudent(db, value, now, bucket, pepper, before
       expires_at=CASE WHEN counter=0 OR expires_at<=excluded.window_at THEN excluded.expires_at ELSE expires_at END
     WHERE expires_at<=excluded.window_at OR counter<5 RETURNING window_at`, account, now, now+15*60);
   if (!attempt) fail(429, "login_rate_limit");
-  if (!await verifyStudentPassword(credential, value.password, pepper)) fail(401, "invalid_student_login");
+  if (!validStudentPassword(password) || !await verifyStudentPassword(credential, password, pepper)) fail(401, "invalid_student_login");
   await run(db, "UPDATE school_auth_limits SET counter=counter-1 WHERE bucket=? AND window_at=? AND counter>0", account, attempt.window_at);
   await beforeSession();
   await run(db, "DELETE FROM school_sessions WHERE expires_at<=?", now);
