@@ -1,13 +1,18 @@
-// The regional template uses 125 m cells. Refine the few faces around the
-// Rokusho Shrine approach before sampling the same live GSI raster as the rest
-// of the region. These triangle ordinals identify the verified tile template.
+// The regional template uses 125 m cells. Refine the Rokusho Shrine approach
+// and two nearby hills where that grid misses the measured ground relief.
+// These triangle ordinals identify the verified tile template.
 const tileId = "g-14-14434-6492";
 const templateHash = "e4b7bc64c749046f6abce40b23bdb231abd29b929c9971a960b9f49ffaf91a7f";
 const approachFaces = [181, 182, 183, 212, 213, 214, 215, 244, 245, 246, 247];
+const hillsideFaces = [175, 176, 177, 178, 206, 207, 208, 209, 210, 238, 239, 240, 241,
+  242, 243, 274, 275, 276];
 const divisions = 16;
 const approachLine = [[1136, -2876.14], [1122.02, -2800.33], [1079.38, -2627.51]];
+const westernHill = [742, -2775, 845, -2680];
+const shrineRidge = [923, -2576, 989, -2508];
+const shallowWesternBuildings = [773, -2730, 809, -2697];
 
-function refinedWeight(x, z) {
+function approachWeight(x, z) {
   let distance = Infinity;
   for (let i = 1; i < approachLine.length; i++) {
     const [ax, az] = approachLine[i - 1], [bx, bz] = approachLine[i];
@@ -20,6 +25,20 @@ function refinedWeight(x, z) {
   return t * t * (3 - 2 * t);
 }
 
+function boxWeight(x, z, [west, north, east, south], taper) {
+  const distance = Math.hypot(Math.max(west - x, x - east, 0), Math.max(north - z, z - south, 0));
+  const t = Math.max(0, 1 - distance / taper);
+  return t * t * (3 - 2 * t);
+}
+
+function hillWeight(x, z) {
+  // At this part of the western terrace, the raster's full-height surface
+  // covers some of the surveyed low roofs. Taper the rise near those buildings.
+  const lowRoofClearance = 1 - 0.16 * boxWeight(x, z, shallowWesternBuildings, 12);
+  return Math.max(boxWeight(x, z, westernHill, 29) * lowRoofClearance,
+    boxWeight(x, z, shrineRidge, 18));
+}
+
 export function refineHigashiTerrain(tile, terrain) {
   if (tile.id !== tileId || tile.sha256 !== templateHash ||
       tile.vertices !== 289 || tile.indices !== 1536) return null;
@@ -27,7 +46,7 @@ export function refineHigashiTerrain(tile, terrain) {
   const positions = Array.from(terrain.positions);
   const uvs = Array.from(terrain.uv);
   const source = terrain.indices;
-  const approach = new Set(approachFaces);
+  const refinedFaces = new Set([...approachFaces, ...hillsideFaces]);
   const splitEdges = new Map();
   const faces = [];
   const blends = [];
@@ -41,13 +60,16 @@ export function refineHigashiTerrain(tile, terrain) {
     for (let axis = 0; axis < 2; axis++) {
       uvs.push(uvs[a * 2 + axis] * w + uvs[b * 2 + axis] * u + uvs[c * 2 + axis] * v);
     }
-    const weight = refinedWeight(positions[index * 3], positions[index * 3 + 2]);
-    if (weight < 1) blends.push({ index, a, b, c, w, u, v, weight });
+    const x = positions[index * 3], z = positions[index * 3 + 2];
+    const path = approachWeight(x, z), hill = hillWeight(x, z);
+    const raiseOnly = hill > path;
+    const weight = Math.max(path, hill);
+    if (weight < 1 || raiseOnly) blends.push({ index, a, b, c, w, u, v, weight, raiseOnly });
     return index;
   }
 
   const edgeKey = (a, b) => a < b ? a + ":" + b : b + ":" + a;
-  for (const face of approach) {
+  for (const face of refinedFaces) {
     const corners = source.subarray(face * 3, face * 3 + 3);
     for (let i = 0; i < 3; i++) {
       const from = corners[i], to = corners[(i + 1) % 3];
@@ -69,7 +91,7 @@ export function refineHigashiTerrain(tile, terrain) {
   for (let face = 0; face < source.length / 3; face++) {
     const a = source[face * 3], b = source[face * 3 + 1], c = source[face * 3 + 2];
     const ab = edge(a, b), ac = edge(a, c), bc = edge(b, c);
-    if (approach.has(face)) {
+    if (refinedFaces.has(face)) {
       const rows = [ab];
       for (let v = 1; v <= divisions; v++) {
         const last = divisions - v;
@@ -109,9 +131,11 @@ export function refineHigashiTerrain(tile, terrain) {
 // Run after live GSI sampling. The original triangle corners in the subdivided
 // mesh already hold the verified live heights used by the coarse surface.
 export function blendHigashiTerrain({ positions, blends }) {
-  for (const { index, a, b, c, w, u, v, weight } of blends) {
+  for (const { index, a, b, c, w, u, v, weight, raiseOnly } of blends) {
     const coarse = positions[a * 3 + 1] * w + positions[b * 3 + 1] * u + positions[c * 3 + 1] * v;
     const y = index * 3 + 1;
-    positions[y] = coarse + (positions[y] - coarse) * weight;
+    const difference = positions[y] - coarse;
+    // Recover the missing hills without opening new gaps beneath nearby walls.
+    positions[y] = coarse + (raiseOnly ? Math.max(0, difference) : difference) * weight;
   }
 }
