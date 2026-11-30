@@ -1,7 +1,11 @@
 import { validAvatarMotion } from "./avatar-motion.js";
-import { avatarDesign, avatarDesignFields, avatarOptions } from "./avatar-design.js";
+import { avatarDesign, avatarDesignFields, avatarOptions, isAvatarSkirt } from "./avatar-design.js";
 import { avatarDetailBlocks } from "./avatar-detail.js";
 const punchDuration = .34, hitDuration = .25, hitDelay = .11;
+const leggingsColors = new Map([
+  ["pleated", 0x292c43], ["aline", 0x47394b], ["plaid", 0x3b2f43],
+  ["denim", 0x263950], ["long-skirt", 0x263e44], ["tulle", 0x4c425d], ["sport-skirt", 0x26384e],
+]);
 
 function actionEnvelope(phase, peak) {
   if (phase <= 0 || phase >= 1) return 0;
@@ -130,7 +134,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   function clearPunches() { punchAt = hitAt = null; }
   let motion = "idle";
   let appearance, design = avatarDesign(initialDesign), requestedDesign = initialDesign;
-  let skirt = false, legHeight = .76, legDepth = .27;
+  let legHeight = .76, legDepth = .27, legSwingRatio = 1;
   let details = [], localDetails = [];
   // Remote avatars share one draw for their solid cubes. The detached cubes
   // retain their transforms for the same limb, head and clothing animation.
@@ -188,11 +192,12 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
       appearance.hair = avatarOptions.hairColor.find(([id]) => id === design.hairColor)?.[2] ?? appearance.hair;
     }
     const bottom = design?.bottom;
-    skirt = bottom === "pleated" || bottom === "aline";
-    if (skirt) appearance.trousers = bottom === "pleated" ? 0x292c43 : 0x47394b;
+    const skirt = isAvatarSkirt(bottom);
+    if (skirt) appearance.trousers = leggingsColors.get(bottom) ?? appearance.trousers;
     if (bottom === "cargo") appearance.trousers = 0x475244;
-    legHeight = skirt ? .56 : .76;
+    legHeight = bottom === "long-skirt" ? .245 : skirt ? .56 : .76;
     legDepth = skirt ? .22 : bottom === "cargo" ? .297 : .27;
+    legSwingRatio = bottom === "long-skirt" ? .38 : bottom === "sport-skirt" ? .53 : skirt ? .63 : 1;
     const legWidth = skirt ? .184 : bottom === "cargo" ? .229 : .22;
     for (const leg of [leftLeg, rightLeg]) leg.scale.set(legWidth, legHeight, legDepth);
     face.material.color.set(appearance.skin);
@@ -290,7 +295,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
     const run = motion === "run";
     const swing = !distant && (motion === "walk" || motion === "run") && Number.isFinite(time) ?
       Math.sin(time * (run ? 14 : 9)) * (run ? .75 : .35) : 0;
-    const legSwing = skirt ? swing * .63 : swing;
+    const legSwing = swing * legSwingRatio;
     body.rotation.x = airborne ? -1.05 : 0;
     leftLeg.rotation.x = legSwing;
     rightLeg.rotation.x = -legSwing;

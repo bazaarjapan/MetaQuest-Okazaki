@@ -1,4 +1,4 @@
-import { avatarDesign, avatarDesignFields, avatarOptions, avatarPresets, defaultAvatarDesign } from "./avatar-design.js";
+import { avatarDesign, avatarDesignFields, avatarOptions, avatarPresets, defaultAvatarDesign, isAvatarSkirt } from "./avatar-design.js";
 import { avatarNickname } from "./avatar-label.js";
 import { createBlockAvatar } from "./block-avatar.js";
 import { explainSchoolError } from "./school-ui.js";
@@ -6,7 +6,7 @@ import { createSTLRenderSurface as createRenderSurface } from "./stl-thumbnail.j
 import "./avatar-editor.css";
 
 const fieldLabels = {
-  outfit: "トップス・服装", bottom: "ボトムス", hairStyle: "髪型", hairColor: "髪の色",
+  outfit: "トップス・服装", bottom: "パンツ・スカート", hairStyle: "髪型", hairColor: "髪の色",
   face: "顔・表情", accessory: "小物", skinTone: "肌の色",
 };
 const standardColor = "#4a90e2";
@@ -28,11 +28,14 @@ function makePreview(THREE, renderer, canvas) {
   const samples = createRenderSurface(THREE, renderer, sample);
   function draw(identity, color, design, back = false, thumbnail = null) {
     const aspect = canvas.width / canvas.height;
-    camera.left = -1.13 * aspect; camera.right = 1.13 * aspect;
-    camera.top = 1.13; camera.bottom = -1.13;
+    const tallHair = design?.hairStyle === "giant-afro" || design?.hairStyle === "giant-mohawk";
+    const halfHeight = tallHair ? 1.47 : design?.hairStyle === "mohawk" ? 1.25 : 1.13;
+    const focusY = tallHair ? 1.22 : design?.hairStyle === "mohawk" ? 1.05 : .97;
+    camera.left = -halfHeight * aspect; camera.right = halfHeight * aspect;
+    camera.top = halfHeight; camera.bottom = -halfHeight;
     camera.near = .01; camera.far = 20;
-    camera.position.set(-1.75, 2.17, -4.9);
-    camera.lookAt(0, .97, 0);
+    camera.position.set(-1.75, focusY + 1.2, -4.9);
+    camera.lookAt(0, focusY, 0);
     camera.updateProjectionMatrix();
     avatar.setIdentity(identity); avatar.setColor(color); avatar.setDesign(design);
     avatar.update({ yaw: back ? Math.PI : 0 });
@@ -57,7 +60,16 @@ export function createAvatarEditor(THREE, { renderer, client, onBeforeOpen }) {
   const inputs = Object.fromEntries(Object.entries(fieldLabels).map(([field, text]) => {
     const label = document.createElement("label"), title = document.createElement("strong"), select = document.createElement("select");
     label.className = "avatar-field"; title.textContent = text; select.id = `avatar-${field}`;
-    for (const [id, text] of avatarOptions[field]) select.append(new Option(text, id));
+    if (field === "bottom") {
+      const pants = document.createElement("optgroup"), skirts = document.createElement("optgroup");
+      pants.label = "パンツ"; skirts.label = "スカート";
+      for (const [id, caption] of avatarOptions.bottom) {
+        (isAvatarSkirt(id) ? skirts : pants).append(new Option(caption, id));
+      }
+      select.append(pants, skirts);
+    } else {
+      for (const [id, caption] of avatarOptions[field]) select.append(new Option(caption, id));
+    }
     label.append(title, select); parts.insertBefore(label, shirt.parentElement);
     return [field, select];
   }));

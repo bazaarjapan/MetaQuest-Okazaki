@@ -27,6 +27,14 @@ test("billboard is reused, width truncates whole graphemes without squeezing, an
   label.setName("長い日本語の表示名です🌸"); label.setName("長い日本語の表示名です🌸");
   assert.equal(writes.length, 1); assert.equal(writes[0].length, 3); assert.ok(writes[0][0].endsWith("…"));
   assert.equal(parent.children.length, 1); assert.equal(parent.children[0].material.depthTest, true);
+  const sprite = parent.children[0], defaultHeight = sprite.position.y;
+  for (const [style, crown] of [["bald", 2.000], ["giant-afro", 2.458], ["mohawk", 2.239], ["giant-mohawk", 2.560]]) {
+    label.setHairStyle(style);
+    assert.ok(sprite.position.y - sprite.scale.y / 2 > crown + .04, style);
+  }
+  label.setHairStyle("classic");
+  assert.equal(sprite.position.y, defaultHeight);
+  assert.equal(writes.length, 1);
   label.setName("新しい名前"); assert.equal(parent.children.length, 1); assert.equal(writes.length, 2);
   let disposed = 0; parent.children[0].material.map.addEventListener("dispose", () => disposed++);
   label.dispose(); label.dispose(); label.setName("古い名前"); assert.equal(disposed, 1);

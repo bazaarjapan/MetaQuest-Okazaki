@@ -119,6 +119,7 @@ export function createSchoolPresence(THREE, { scene, client,
       actor.avatar.setColor(color);
     }
     actor.avatar.setDesign(participant.design);
+    actor.label.setHairStyle(participant.design?.hairStyle);
     if (actor.name === null || actor.rawName !== participant.name) {
       actor.rawName = participant.name;
       actor.label.setName(participant.name);

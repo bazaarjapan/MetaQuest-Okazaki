@@ -7,10 +7,10 @@
 .avatar-heading #avatar-title { margin: 0; font-size: clamp(19px, 2.4vw, 25px); letter-spacing: .025em; }
 .avatar-layout { overflow-y: auto; display: grid; grid-template-columns: minmax(210px, 29%) minmax(0, 1fr); gap: 24px; padding: 22px 24px; }
 .avatar-identity { min-width: 0; align-self: start; display: grid; gap: 14px; }
-.avatar-stage { position: relative; min-width: 0; display: grid; place-items: center; overflow: hidden; border-radius: 14px; background: radial-gradient(ellipse at 52% 37%, #426d65, #183d42 72%); border: 1px solid #315c56; }
-#avatar-preview { display: block; width: 100%; height: auto; aspect-ratio: 272 / 296; }
-#avatar-preview-name { position: absolute; top: 8px; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #193b43; color: #fff; border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 700; }
-#avatar-turn { position: absolute; right: 8px; bottom: 8px; min-height: 34px; padding: 5px 10px; color: #f5fffb; border-color: #96c6b9; background: #193e3e; font-size: 12px; }
+.avatar-stage { min-width: 0; display: grid; grid-template-areas: "name" "preview" "turn"; place-items: center; padding: 6px; overflow: hidden; border-radius: 14px; background: radial-gradient(ellipse at 52% 37%, #426d65, #183d42 72%); border: 1px solid #315c56; }
+#avatar-preview { grid-area: preview; display: block; width: 100%; height: auto; aspect-ratio: 272 / 296; }
+#avatar-preview-name { grid-area: name; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: #193b43; color: #fff; border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 700; }
+#avatar-turn { grid-area: turn; justify-self: end; min-height: 34px; padding: 5px 10px; color: #f5fffb; border-color: #96c6b9; background: #193e3e; font-size: 12px; }
 #avatar-turn:hover { background: #2d6460; }
 .avatar-field { min-width: 0; display: grid; gap: 4px; font-size: 13px; }
 .avatar-field strong { font-weight: 700; }
@@ -34,8 +34,11 @@
 #avatar-status[data-error=true] { color: #a32832; }
 #avatar-save { background: #176457; border-color: #176457; color: #fff; white-space: nowrap; min-height: 42px; }
 #avatar-save:hover:not(:disabled) { background: #0d5145; }
-@media (min-width: 601px) and (min-height: 620px) {
+@media (min-width: 601px) and (min-height: 661px) {
   .avatar-identity { position: sticky; top: 0; }
+}
+@media (min-width: 601px) and (max-height: 660px) {
+  #avatar-preview { max-height: min(250px, 43dvh); object-fit: contain; }
 }
 @media (max-width: 740px) {
   .avatar-layout { gap: 14px; padding: 14px; }
@@ -48,6 +51,7 @@
   .avatar-layout { grid-template-columns: minmax(0,1fr); }
   .avatar-identity { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); align-items: center; }
   #avatar-preview { max-height: 160px; object-fit: contain; }
+  #avatar-turn { justify-self: center; }
   #avatar-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .avatar-field :is(input, select) { min-height: 44px; }
 }

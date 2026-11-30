@@ -226,6 +226,8 @@ test("teacher and student can save new hair, clothes and skirts and peers receiv
   const examples = [
     { person: teacher, observer: studentSocket, design: { ...legacy, hairStyle: "undercut", outfit: "techwear", bottom: "pleated" } },
     { person: student, observer: teacherSocket, design: { ...legacy, hairStyle: "braids", outfit: "cardigan", bottom: "aline" } },
+    { person: student, observer: teacherSocket, design: { ...legacy, hairStyle: "braids", outfit: "cardigan", bottom: "long-skirt" } },
+    { person: student, observer: teacherSocket, design: { ...legacy, hairStyle: "giant-mohawk", outfit: "cardigan", bottom: "tulle" } },
   ];
   for (const { person, observer, design } of examples) {
     const before = observer.messages.length;

@@ -9,6 +9,8 @@ export function avatarDetailBlocks(design, { hair, accent }) {
     add(true, color, [...size, .012], [x, y, z], true, angle);
   const cloth = (color, size, x, y, z = -.154, angle = 0, close = false) =>
     add(false, color, [...size, .016], [x, y, z], close, angle);
+  const skirtBand = (color, width, depth, top, hem) =>
+    add(false, color, [width, top - hem, depth], [0, (top + hem) / 2, 0]);
   const limb = (target, color, size, position, close = false) =>
     details.push({ target, color, size, position, close, angle: 0 });
   const sleeves = (color, cuff) => {
@@ -19,7 +21,7 @@ export function avatarDetailBlocks(design, { hair, accent }) {
   };
   const ink = 0x302835, mineral = 0x203243, light = 0xf4e4c5, brass = 0xe8b755;
 
-  if (!["classic", "afro", "undercut"].includes(design.hairStyle)) {
+  if (!["classic", "afro", "undercut", "bald", "giant-afro", "mohawk", "giant-mohawk"].includes(design.hairStyle)) {
     hairBox([.447, .105, .445], [0, .176, .005]);
   }
   switch (design.hairStyle) {
@@ -106,6 +108,32 @@ export function avatarDetailBlocks(design, { hair, accent }) {
       hairBox([.261, .171, .114], [0, .192, .208]);
       hairBox([.321, .103, .117], [.025, .218, -.197], -.09);
       break;
+    case "giant-afro":
+      hairBox([.497, .165, .454], [0, .220, .018]);
+      hairBox([.636, .192, .562], [0, .342, .024]);
+      hairBox([.729, .198, .590], [0, .431, .029]);
+      hairBox([.631, .162, .522], [0, .548, .019]);
+      hairBox([.506, .126, .421], [0, .636, .022]);
+      hairBox([.301, .063, .294], [-.028, .689, .018]);
+      for (const side of [-1, 1]) {
+        hairBox([.146, .173, .380], [side * .321, .431, .021], side * .22);
+        hairBox([.147, .112, .173], [side * .253, .508, -.215], side * .16);
+      }
+      hairBox([.440, .127, .138], [.018, .413, .287]);
+      break;
+    case "mohawk":
+    case "giant-mohawk": {
+      const tall = design.hairStyle === "giant-mohawk";
+      hairBox([tall ? .164 : .128, .122, .432], [0, .265, .003]);
+      const ridgeline = tall
+        ? [[-.173, .578], [-.083, .731], [.007, .805], [.097, .698], [.187, .506]]
+        : [[-.159, .377], [-.067, .442], [.025, .474], [.117, .410], [.190, .349]];
+      for (const [z, top] of ridgeline) {
+        const base = .319;
+        hairBox([tall ? .151 : .111, top - base, .101], [0, (base + top) / 2, z]);
+      }
+      break;
+    }
     case "undercut": {
       const stubble = ((hair & 0xfefefe) >>> 1) + 0x25211e;
       add(true, stubble, [.435, .116, .436], [0, .149, .013]);
@@ -251,6 +279,73 @@ export function avatarDetailBlocks(design, { hair, accent }) {
       add(false, 0xbc8991, [.627, .025, .482], [0, -.596, 0]);
       cloth(brass, [.069, .043], .112, -.234, -.182, 0, true);
       break;
+    case "plaid":
+      skirtBand(0x583441, .516, .353, -.202, -.269);
+      skirtBand(0xa35460, .566, .460, -.263, -.553);
+      skirtBand(0x753f52, .582, .476, -.543, -.591);
+      for (const zSide of [-1, 1]) {
+        for (const x of [-.139, .139]) {
+          add(false, 0x733b4e, [.077, .270, .010], [x, -.405, zSide * .231]);
+          add(false, 0xc98379, [.012, .265, .009], [x + .035, -.405, zSide * .236], true);
+        }
+      }
+      for (const xSide of [-1, 1]) {
+        for (const z of [-.105, .105]) {
+          add(false, 0x733b4e, [.010, .270, .054], [xSide * .284, -.405, z]);
+        }
+      }
+      skirtBand(0xcaa475, .581, .475, -.348, -.364);
+      skirtBand(0xcaa475, .581, .475, -.461, -.477);
+      break;
+    case "denim":
+      skirtBand(0x28416a, .526, .356, -.203, -.267);
+      skirtBand(0x426794, .550, .460, -.262, -.539);
+      skirtBand(0x32527b, .563, .466, -.531, -.571);
+      cloth(brass, [.041, .038], 0, -.234, -.184);
+      for (const side of [-1, 1]) {
+        cloth(0xb99869, [.013, .237], 0, -.402, side * .234, 0, true);
+        cloth(0xc4a272, [.096, .015], side * .145, -.311, -.235, side * .31, true);
+        cloth(0x315180, [.118, .091], side * .153, -.467, .236);
+        cloth(0xbf9d69, [.111, .013], side * .153, -.437, .246, 0, true);
+      }
+      skirtBand(0xb69871, .568, .471, -.550, -.559);
+      break;
+    case "long-skirt":
+      skirtBand(0x2d4d52, .520, .355, -.204, -.266);
+      skirtBand(0x3c6768, .533, .370, -.262, -.446);
+      skirtBand(0x3c6768, .568, .403, -.438, -.627);
+      skirtBand(0x3c6768, .605, .448, -.618, -.852);
+      skirtBand(0x30565b, .626, .463, -.842, -.888);
+      skirtBand(0x63928b, .629, .466, -.854, -.866);
+      for (const side of [-1, 1]) {
+        cloth(0x4a7874, [.015, .178], side * .125, -.730, -.225, side * .10, true);
+        cloth(0x4a7874, [.015, .178], side * .125, -.730, .225, side * .10, true);
+      }
+      break;
+    case "tulle":
+      skirtBand(0x6a5b82, .519, .359, -.203, -.268);
+      skirtBand(0xae9ebc, .540, .385, -.261, -.350);
+      skirtBand(0x9584aa, .583, .424, -.340, -.445);
+      skirtBand(0xb0a1c4, .646, .474, -.433, -.557);
+      skirtBand(0xd1bfd7, .671, .497, -.549, -.585);
+      skirtBand(0xc9b4d2, .597, .438, -.413, -.434);
+      for (const zSide of [-1, 1]) {
+        for (const x of [-.173, .062, .190]) {
+          cloth(0xe0d1df, [.024, .024], x, -.490, zSide * .238, Math.PI / 4, true);
+        }
+      }
+      break;
+    case "sport-skirt":
+      skirtBand(0x283d58, .524, .358, -.202, -.263);
+      skirtBand(0x245f81, .557, .392, -.259, -.402);
+      skirtBand(0x297199, .596, .468, -.394, -.490);
+      skirtBand(0xf1eac5, .601, .474, -.440, -.465);
+      skirtBand(0xaccd79, .600, .472, -.472, -.483);
+      for (const side of [-1, 1]) {
+        cloth(0xaccd79, [.070, .032], side * .161, -.329, side * .198, side * .19);
+        add(false, 0xe8e0bc, [.014, .088, .025], [side * .286, -.346, 0], true);
+      }
+      break;
     case "cargo":
       for (const target of ["left-leg", "right-leg"]) {
         const side = target === "left-leg" ? -1 : 1;
@@ -261,7 +356,8 @@ export function avatarDetailBlocks(design, { hair, accent }) {
       break;
   }
 
-  const hatLift = design.hairStyle === "afro" && ["cap", "beanie", "helmet"].includes(design.accessory) ? .105 : 0;
+  const lift = { afro: .105, "giant-afro": .495, mohawk: .265, "giant-mohawk": .60 };
+  const hatLift = ["cap", "beanie", "helmet"].includes(design.accessory) ? lift[design.hairStyle] ?? 0 : 0;
   const gear = (color, size, [x, y, z]) => add(true, color, size, [x, y + hatLift, z]);
   switch (design.accessory) {
     case "glasses":
