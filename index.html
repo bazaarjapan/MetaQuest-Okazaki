@@ -74,9 +74,17 @@
           <button id="quality-shortcut" class="quality-badge" aria-label="画質設定を開く（標準）">画質：標準（くっきり）</button>
           <button id="panel-close" aria-label="操作パネルを閉じる">閉じる ×</button>
         </div>
-        <button id="okasho-quick-view" type="button" data-view="okasho" data-region-view disabled>
-          岡崎商業高校へ移動 <span aria-hidden="true">↗</span>
-        </button>
+        <nav class="menu-destinations" aria-label="すぐに移動できる場所">
+          <button id="okasho-quick-view" type="button" data-view="okasho" data-region-view disabled>
+            <span>岡崎商業高校<wbr>へ移動</span><span aria-hidden="true">↗</span>
+          </button>
+          <button type="button" data-view="okazaki-park" data-region-view disabled>
+            <span>岡崎城公園<wbr>へ移動</span><span aria-hidden="true">↗</span>
+          </button>
+          <button type="button" data-view="higashi" data-region-view disabled>
+            <span>東岡崎駅<wbr>へ移動</span><span aria-hidden="true">↗</span>
+          </button>
+        </nav>
         <nav class="control-tabs" role="tablist" aria-label="操作の種類">
           <button id="tab-observe" role="tab" data-panel-target="observe" aria-controls="panel-observe" aria-selected="true">見学</button>
           <button id="tab-region" role="tab" data-panel-target="region" aria-controls="panel-region" aria-selected="false" tabindex="-1">広域</button>
@@ -131,17 +139,11 @@
           <button data-view="castle-guide" data-region-view class="view" disabled>
             <span><strong>岡崎ガイド</strong><small>城の案内役に会う</small></span>
           </button>
-          <button data-view="higashi" data-region-view class="view" disabled>
-            <span><strong>東岡崎駅</strong><small>名鉄の東改札と南口のSWING MALL</small></span>
-          </button>
           <button data-view="higashi-river" data-region-view class="view" disabled>
             <span><strong>乙川とリバーサイド テラス</strong><small>川沿いの遊歩道と駅につながるデッキ</small></span>
           </button>
           <button data-view="higashi-street" data-region-view class="view" disabled>
             <span><strong>東岡崎駅前通り</strong><small>明大寺本町の商店と歩道</small></span>
-          </button>
-          <button data-view="okazaki-park" data-region-view class="view" disabled>
-            <span><strong>岡崎城公園</strong><small>大手門・神橋・五万石ふじ</small></span>
           </button>
         </nav>
         <section class="question">
