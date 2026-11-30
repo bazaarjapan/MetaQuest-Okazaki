@@ -6,7 +6,7 @@ import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terra
 import { applyCityGroundMaterial } from './city-surface-map.js';
 import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 import { keepHigashiProxyRaycast, prepareHigashiPlaceholder, setHigashiPlaceholderHidden } from "./higashi-survey.js";
-import { refineHigashiTerrain } from "./higashi-terrain.js";
+import { blendHigashiTerrain, refineHigashiTerrain } from "./higashi-terrain.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -302,7 +302,9 @@ export function createRegionStreamer(THREE, parentGroup, {
         if (!live(task)) return;
       }
       let decodedBytes = 0;
-      if(tile.type==='terrain'&&coreLoop&&stitchTerrainToCore(geometry.attributes.position.array,coreLoop)){
+      if (refinedTerrain) blendHigashiTerrain(refinedTerrain);
+      const stitched = tile.type === "terrain" && coreLoop && stitchTerrainToCore(geometry.attributes.position.array, coreLoop);
+      if (refinedTerrain || stitched) {
         geometry.attributes.position.needsUpdate=true;geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
       }
       const seamData=tile.type==='terrain'&&coreLoop?coreSeamWall(geometry.attributes.position.array,geometry.attributes.uv.array,geometry.index.array,coreLoop):null;

@@ -3,8 +3,22 @@
 // of the region. These triangle ordinals identify the verified tile template.
 const tileId = "g-14-14434-6492";
 const templateHash = "e4b7bc64c749046f6abce40b23bdb231abd29b929c9971a960b9f49ffaf91a7f";
-const approachFaces = [182, 183, 212, 213, 214, 215, 244, 245, 246, 247];
+const approachFaces = [181, 182, 183, 212, 213, 214, 215, 244, 245, 246, 247];
 const divisions = 16;
+const approachLine = [[1136, -2876.14], [1122.02, -2800.33], [1079.38, -2627.51]];
+
+function refinedWeight(x, z) {
+  let distance = Infinity;
+  for (let i = 1; i < approachLine.length; i++) {
+    const [ax, az] = approachLine[i - 1], [bx, bz] = approachLine[i];
+    const dx = bx - ax, dz = bz - az;
+    const f = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    distance = Math.min(distance, Math.hypot(x - ax - f * dx, z - az - f * dz));
+  }
+  // The surrounding 8 m triangles add a short interpolation margin.
+  const t = Math.max(0, Math.min(1, (30 - distance) / 12));
+  return t * t * (3 - 2 * t);
+}
 
 export function refineHigashiTerrain(tile, terrain) {
   if (tile.id !== tileId || tile.sha256 !== templateHash ||
@@ -16,6 +30,7 @@ export function refineHigashiTerrain(tile, terrain) {
   const approach = new Set(approachFaces);
   const splitEdges = new Map();
   const faces = [];
+  const blends = [];
 
   function vertex(a, b, c, u, v) {
     const index = positions.length / 3;
@@ -26,6 +41,8 @@ export function refineHigashiTerrain(tile, terrain) {
     for (let axis = 0; axis < 2; axis++) {
       uvs.push(uvs[a * 2 + axis] * w + uvs[b * 2 + axis] * u + uvs[c * 2 + axis] * v);
     }
+    const weight = refinedWeight(positions[index * 3], positions[index * 3 + 2]);
+    if (weight < 1) blends.push({ index, a, b, c, w, u, v, weight });
     return index;
   }
 
@@ -85,5 +102,16 @@ export function refineHigashiTerrain(tile, terrain) {
     positions: Float32Array.from(positions),
     uv: Float32Array.from(uvs),
     indices: Uint32Array.from(faces),
+    blends,
   };
+}
+
+// Run after live GSI sampling. The original triangle corners in the subdivided
+// mesh already hold the verified live heights used by the coarse surface.
+export function blendHigashiTerrain({ positions, blends }) {
+  for (const { index, a, b, c, w, u, v, weight } of blends) {
+    const coarse = positions[a * 3 + 1] * w + positions[b * 3 + 1] * u + positions[c * 3 + 1] * v;
+    const y = index * 3 + 1;
+    positions[y] = coarse + (positions[y] - coarse) * weight;
+  }
 }
