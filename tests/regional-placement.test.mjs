@@ -8,6 +8,7 @@ import {decodeDemPng} from '../worker/dem-png.mjs';
 import {createSurfaceIndex,validatePlacement,placementFootprint} from '../src/placement.js';
 import {createRegionalPlacementEnvironment} from '../src/placement-region.js';
 import {REGION_SOURCE_HASHES,REGION_PLACEMENT_BOUNDS,applyDemHeight,createRegionPlacementLoader} from '../worker/regional-placement.mjs';
+import {loadCorePlacement} from '../worker/placement-source.mjs';
 const source=new Float32Array([0,0,0,1,0,0,0,0,1]);
 const candidate={positions:source,position:[1000,999,1000],rotation:[0,0,0],scale:[1,1,1]};
 const plane=(x,z,w=2,y=15)=>new Float32Array([x,y,z,x,y,z+w,x+w,y,z,x+w,y,z,x,y,z+w,x+w,y,z+w]);
@@ -28,18 +29,21 @@ test('multiple terrain tiles cover a footprint across a seam; holes still fail',
   assert.equal(validatePlacement(c,{...env,terrain:[left]}).valid,false);
   assert.throws(()=>placementFootprint({...c,scale:[200,1,1]}));
 });
-test('regional preview rejects unloaded buildings and uses actual terrain once all needed chunks exist',()=>{
+test('STL preview uses loaded ground through buildings while navigation still requires building data',()=>{
   const core={terrain:createSurfaceIndex(plane(0,0)),obstacles:[],bounds:[0,0,2,2],terrainMeshes:[]};
   const geom=new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(plane(999,999),3));
   const mesh=new THREE.Mesh(geom);mesh.userData={regionType:'terrain',regionTileId:'ground'};
-  const building=new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(plane(1001.5,1001.5,.2,20),3)));
+  const building=new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(plane(1000.2,1000.2,.2,20),3)));
   building.userData={regionType:'building',regionTileId:'buildings'};
   let meshes=[mesh];
   const manifest={bounds:[990,990,1010,1010],tiles:[{id:'ground',type:'terrain',bounds:[999,999,1002,1002]},{id:'buildings',type:'building',bounds:[999,999,1002,1002]}]};
   const env=createRegionalPlacementEnvironment({getCore:()=>core,getManifest:()=>manifest,getMeshes:()=>meshes});
+  const place=()=>validatePlacement(candidate,env(candidate,{includeBuildings:false}));
   assert.match(validatePlacement(candidate,env(candidate)).error,/still loading/);
-  meshes=[mesh,building];assert.equal(validatePlacement(candidate,env(candidate)).valid,true);
-  meshes=[mesh];assert.equal(validatePlacement(candidate,env(candidate)).valid,false);
+  assert.equal(place().position[1],15);
+  meshes=[mesh,building];assert.match(validatePlacement(candidate,env(candidate)).error,/overlaps/);
+  assert.equal(place().position[1],15);
+  meshes=[building];assert.equal(place().valid,false);
 });
 test('PNG DEM decoder matches RGB heights including missing, negative and alpha samples',async()=>{
   const pixels=Buffer.alloc(256*256*4);
@@ -59,15 +63,24 @@ test('PNG DEM interpolation shares adjacent border samples and fails closed on m
   await applyDemHeight(mesh,tile,getDem);assert.deepEqual([mesh.positions[1],mesh.positions[4],mesh.positions[7]],[36,25,25]);
   await assert.rejects(applyDemHeight(mesh,tile,async()=>new Float64Array(65536).fill(NaN)),/unavailable/);
 });
-test('authoritative region loader loads verified geometry, validates real buildings and refuses DEM failure',async()=>{
+test('authoritative loader snaps inside an actual building and refuses missing verified terrain',async()=>{
+  const requested=[];
   const binding={async fetch(request){
-    const url=new URL(request.url);try{return new Response(await readFile(new URL(`../public${url.pathname}`,import.meta.url)));}catch{return new Response('',{status:404});}
+    const url=new URL(request.url);requested.push(url.pathname);
+    try{return new Response(await readFile(new URL(`../public${url.pathname}`,import.meta.url)));}catch{return new Response('',{status:404});}
   }};
   const png=await sharp({create:{width:256,height:256,channels:3,background:{r:0,g:9,b:196}}}).png().toBuffer();let calls=0;
   const loader=createRegionPlacementLoader(binding,{fetchImpl:async(url,options)=>{calls++;assert.equal(options.redirect,'manual');assert.match(url,/^https:\/\/cyberjapandata.gsi.go.jp\/xyz\/dem_png\/14\/\d+\/\d+\.png$/);return new Response(png);}});
+  const inside={...candidate,position:[229,999,102]};
+  assert.match(validatePlacement(inside,await loadCorePlacement(binding)).error,/overlaps/);
+  requested.length=0;
+  const inBuilding=validatePlacement(inside,await loader(inside));
+  assert.ok(inBuilding.valid,inBuilding.error);
+  assert.ok(Math.abs(inBuilding.position[1]-16.57)<.15);
+  assert.deepEqual(requested,['/city/manifest.json','/city/mesh-4.bin']);
   const env=await loader(candidate);assert.ok(Array.isArray(env.terrain));assert.ok(calls>0);
-  const result=validatePlacement(candidate,env);assert.ok(result.valid||/overlaps/.test(result.error));
-  if(result.valid)assert.equal(result.position[1],25);
+  assert.ok(!requested.includes('/region/buildings.json'));
+  assert.equal(validatePlacement(candidate,env).position[1],25);
   const failLoader=createRegionPlacementLoader(binding,{fetchImpl:async()=>new Response('',{status:503})});
   await assert.rejects(failLoader(candidate),error=>error.code==='placement_source_unavailable');
   await assert.rejects(createRegionPlacementLoader(binding,{fetchImpl:async()=>new Response('',{status:302,headers:{Location:'https://example.org'}})})(candidate),error=>error.code==='placement_source_unavailable');

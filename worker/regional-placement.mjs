@@ -64,7 +64,7 @@ function clippedIndex(mesh,box) {
   return points.length?createSurfaceIndex(new Float32Array(points)):null;
 }
 export function createRegionPlacementLoader(binding,{fetchImpl=fetch}={}) {
-  const bytesCache=new Map(),demCache=new Map();let manifests=null;
+  const bytesCache=new Map(),demCache=new Map();let terrainManifest=null;
   async function checked(file,hash,max=2*1024*1024){
     if(!/^[a-zA-Z0-9_.-]+$/.test(file))throw Error('Invalid source path');
     const key=`${file}:${hash}`;
@@ -88,24 +88,24 @@ export function createRegionPlacementLoader(binding,{fetchImpl=fetch}={}) {
     catch(error){demCache.delete(key);throw error;}
   }
   return async candidate=>{
-    const core=await loadCorePlacement(binding);let box;
+    const core=await loadCorePlacement(binding,{includeBuildings:false});let box;
     try{box=placementFootprint(candidate);}catch(error){return {...core,error:error.message};}
     if(placementContains(core.bounds,box)&&terrainCoversBox(core.terrain,box))return core;
     if(!placementContains(REGION_PLACEMENT_BOUNDS,box))return {...core,error:'Object is outside the editable region'};
     try{
-      if(!manifests)manifests=Promise.all(Object.entries(REGION_SOURCE_HASHES).map(async([file,hash])=>JSON.parse(new TextDecoder().decode(await checked(file,hash))))).catch(error=>{manifests=null;throw error;});
-      const [buildings,terrain]=await manifests;
-      if(!placementContains(buildings.bounds,box))return {...core,error:'Object is outside the editable region'};
-      const needed=[...terrain.tiles,...buildings.tiles].filter(t=>placementIntersects(t.bounds,box));
+      terrainManifest??=checked('terrain.json',REGION_SOURCE_HASHES['terrain.json'])
+        .then(data=>JSON.parse(new TextDecoder().decode(data))).catch(error=>{terrainManifest=null;throw error;});
+      const terrain=await terrainManifest;
+      const needed=terrain.tiles.filter(t=>placementIntersects(t.bounds,box));
       if(needed.length>16)throw Error('Placement source budget exceeded');
-      const ground=[],obstacles=[];
-      if(placementIntersects(core.bounds,box)){ground.push(core.terrain);obstacles.push(...core.obstacles);}
+      const ground=[];
+      if(placementIntersects(core.bounds,box))ground.push(core.terrain);
       for(const tile of needed){
         const mesh=decodeRegionMesh(await checked(tile.file,tile.sha256),tile);
-        if(tile.type==='terrain'){await applyDemHeight(mesh,tile,getDem);stitchTerrainToCore(mesh.positions,core.rim);}
-        const index=clippedIndex(mesh,box);if(index)(tile.type==='terrain'?ground:obstacles).push(index);
+        await applyDemHeight(mesh,tile,getDem);stitchTerrainToCore(mesh.positions,core.rim);
+        const index=clippedIndex(mesh,box);if(index)ground.push(index);
       }
-      return {terrain:ground,obstacles,bounds:buildings.bounds};
+      return {terrain:ground,bounds:REGION_PLACEMENT_BOUNDS};
     }catch(error){console.warn('Regional placement source unavailable:',error.message);fail(503,'placement_source_unavailable');}
   };
 }

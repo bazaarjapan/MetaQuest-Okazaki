@@ -28,7 +28,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   canvas.parentElement.append(root, hint, crosshair, menuButton, loginButton);
   const file = document.createElement("input"); file.type = "file"; file.accept = ".stl"; file.multiple = true; file.hidden = true; root.append(file);
   const slots = [], ray = new THREE.Raycaster(), pointer = new THREE.Vector2();
-  const footprint = new THREE.Mesh(new THREE.PlaneGeometry(1,1,4,4), new THREE.MeshBasicMaterial({ color: "#32cda5", transparent: true, opacity: .35, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  const footprint = new THREE.Mesh(new THREE.PlaneGeometry(1,1,4,4), new THREE.MeshBasicMaterial({ color: "#32cda5", transparent: true, opacity: .35, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
   footprint.name = "placement-footprint"; footprint.visible = false; scene.add(footprint);
   let active = -1, pending = false, aiming = false, lastPreview = -Infinity, previousIdentity = null;
   let pointerKnown = false, renderSignature = "", queuedWheel = null;
@@ -130,7 +130,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   function groundHit(event) {
     if (!cast(event)) return null;
     const hit = ray.intersectObjects(getEnvironment().terrainMeshes ?? [],false)[0];
-    const obstacle = ray.intersectObjects([...getObstacles(), ...workshop.group.children.filter(mesh=>!mesh.userData.isDraft)], false)[0];
+    const obstacle = ray.intersectObjects(workshop.group.children.filter(mesh=>!mesh.userData.isDraft), false)[0];
     return hit && (!obstacle || obstacle.distance >= hit.distance-.05) ? hit : null;
   }
   function pointerContext() {
