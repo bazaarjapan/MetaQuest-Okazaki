@@ -4,6 +4,7 @@ import { applyLiveTerrainHeight } from "./terrain-height.js";
 import { createFieldBuildingMaterial,decorateBuildingGeometry } from "./field-style.js";
 import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terrain-boundary.js";
 import { applyCityGroundMaterial } from './city-surface-map.js';
+import { prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -94,6 +95,7 @@ export function createRegionStreamer(THREE, parentGroup, {
   let lastError = null;
   let requested = 0;
   let coreLoop = null;
+  let castleReplacementVisible = false;
   const resident = new Map();
   const loading = new Map();
   const negativeCache = new Map();
@@ -275,6 +277,8 @@ export function createRegionStreamer(THREE, parentGroup, {
       geometry = makeGeometry(data, tile);
       if (tile.type === 'building') await decorateBuilding(geometry, task.controller.signal);
       if (!live(task)) return;
+      const castlePlaceholder = tile.type === "building" && prepareCastlePlaceholder(geometry, tile);
+      if (castlePlaceholder && castleReplacementVisible) setCastlePlaceholderHidden(geometry, true);
       let heightStats = null;
       if (tile.type === "terrain" && tile.heightMode === "live-gsi-dem") {
         heightStats = await heightLoader(THREE, geometry, tile, { signal: task.controller.signal, fetchImpl });
@@ -333,7 +337,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       parentGroup.add(mesh);
       const geometryBytes = (tile.format === "region-building-v1"
         ? tile.vertices * 15 + tile.indices * 4 : tile.bytes) + (geometry.attributes.fieldColor?.array.byteLength ?? 0);
-      resident.set(tile.id, { mesh, seam, type: tile.type, triangles: tile.triangles+seamTriangles,
+      resident.set(tile.id, { mesh, seam, castlePlaceholder, type: tile.type, triangles: tile.triangles+seamTriangles,
         bytes: tile.bytes, geometryBytes:geometryBytes+(seamData?.positions.length??0)*4*8/3, textureBytes: decodedBytes });
       if (tile.type === "building") buildingRevision++;
       geometry = map = material = null;
@@ -460,7 +464,16 @@ export function createRegionStreamer(THREE, parentGroup, {
     if(loops.length!==1)throw new Error('Expected one original core terrain rim');
     coreLoop=loops[0];
   }
-  return { setManifest, setCoreTerrain, update, getState,
+  function setCastleReplacement(visible) {
+    if (visible === castleReplacementVisible) return;
+    castleReplacementVisible = visible;
+    for (const entry of resident.values()) {
+      if (!entry.castlePlaceholder) continue;
+      setCastlePlaceholderHidden(entry.mesh.geometry, visible);
+      buildingRevision++;
+    }
+  }
+  return { setManifest, setCoreTerrain, update, getState, setCastleReplacement,
     hasBuilding: id => resident.get(id)?.type === "building",
     getBuildingRevision: () => buildingRevision,
     getGroundMeshes: () => [...resident.values()].filter((entry) => entry.type === "terrain").map((entry) => entry.mesh),

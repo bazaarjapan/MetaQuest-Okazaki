@@ -1,5 +1,15 @@
 # 岡崎駅 フィールドノート — 授業向け WebXR 1.10.22
 
+「見学」→「岡崎城」で、1959年に復興した天守と附櫓・井戸櫓を見学できます。Gemini 4 Carbonで現況写真から屋根、廻縁、格子窓、破風、瓦の特徴を整理し、Blenderで造形しました。屋根の向きと高さは市の立面図を、配置はPLATEAUの平面位置と国土地理院の地形を参照しました。外観の細部と地面をつなぐ斜面には、資料からの推定と造形上の調整を含みます。[岡崎市の北側・西側立面図](https://www.city.okazaki.lg.jp/_res/projects/default_project/_page_/001/002/877/vista0626-.pdf) [岡崎城跡の概要](https://www.city.okazaki.lg.jp/_res/projects/default_project/_page_/001/004/591/okj-02syou01.pdf) [岡崎市観光協会の写真と地図](https://okazaki-kanko.jp/point/2)
+
+岡崎城の詳細モデルは近づいたときに読み込みます。GLBは約2.7 MBで、49,600三角形です。元のPLATEAU形状は読み込み中と遠景に表示します。[Blenderファイル](art/okazaki-castle.blend)
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P scripts/build-okazaki-castle.py
+```
+
+スクリプトはBlenderファイル、`public/station/okazaki-castle.glb`、アセット検証の容量・SHA-256・三角形数を書き出します。
+
 JR岡崎駅を中心とした東西2 km・南北2 kmを、250 m四方の64街区に分けて収録しています。「広域」の「岡崎駅周辺の2 km四方」から四方の街区へ移動できます。国土交通省PLATEAU岡崎市2020年度の建物形状に、Blenderで制作した瓦・金属・防水屋上などの外装を重ねています。航空写真表示で元データと見比べられます。
 
 ゲーム風の建物は、壁の広さや高さに合わせて住宅、店舗、集合住宅、オフィス、倉庫の窓・入口を使い分けます。Gemini 4 Neonで外装の案を検討し、Blenderでサッシ・バルコニー・庇など8種類を制作しました。開口部は[外装のBlenderファイル](art/okazaki-facades.blend)から `blender -b --factory-startup --python-exit-code 1 -P scripts/build-okazaki-facades.py` で共有アトラスへ書き出せます。更新時は `src/facade-material.js` の容量とSHA-256を更新してください。窓や建物の用途分類には授業用の推定を含みます。

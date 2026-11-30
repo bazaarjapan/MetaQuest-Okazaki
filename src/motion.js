@@ -1,3 +1,5 @@
+import { castlePosition } from "./castle-site.js";
+
 export const viewpoints = {
   overview: {
     title: "駅と街を見渡す",
@@ -24,6 +26,15 @@ export const viewpoints = {
     question: "東側と西側で、街のつくりはどう違う？",
     detail:
       "道路の向きや建物の密度を比べよう。違いが生まれた理由も考えてみよう。",
+  },
+  castle: {
+    title: "岡崎城",
+    description: "岡崎城公園で復興天守と石垣を見学",
+    position: [castlePosition[0] + 38, castlePosition[1] + 23, castlePosition[2] - 58],
+    target: [castlePosition[0], castlePosition[1] + 16.6, castlePosition[2]],
+    ground: castlePosition[1],
+    question: "天守はどんな場所に建っている？",
+    detail: "天守の白壁、瓦屋根、石垣と、周りの地形を見比べよう。",
   },
 };
 export function deadzone(value, threshold = 0.18) {

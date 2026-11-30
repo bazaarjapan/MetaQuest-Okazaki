@@ -1,5 +1,7 @@
 import { createAvatarLabel } from "./avatar-label.js";
 import { createStationLandmark } from "./station-landmark.js";
+import { createCastleLandmark } from "./castle-landmark.js";
+import { matchesCastleTile } from "./castle-site.js";
 import { createStationDistrict, stationDistrictHalfWidth } from "./station-district.js";
 import {createCitySurfaceMap,applyCityGroundMaterial} from './city-surface-map.js';
 import { createLocationHud } from "./location-hud.js";
@@ -187,9 +189,10 @@ const regionStreamer = createRegionStreamer(THREE, regionGroup,{fieldUniform,eve
   terrainAnisotropy:()=>Math.min(quality.anisotropy,renderer.capabilities.getMaxAnisotropy()),
   terrainTexture:tile=>({url:fieldStyle==='game'&&fieldManifest?.region[tile.id]
     ? `/field/${fieldManifest.region[tile.id].file}`:`/region/${tile.texture}`})});
+const castleLandmark = createCastleLandmark(scene, { onVisibility: regionStreamer.setCastleReplacement });
 const nearField=createNearField(THREE,{maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),citySurfaceUniforms:citySurfaceMap.uniforms,gameUniform:fieldUniform});
 const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding });
-let regionManifest = null, regionUiTime = 0;
+let regionManifest = null, regionUiTime = 0, castleSiteReady = false;
 const textures = new Map();
 let detail = null, terrainMesh = null, terrainFile = "Texture-001.png";
 const raycaster = new THREE.Raycaster(),
@@ -575,7 +578,7 @@ async function loadCity() {
   state.parts = city.children.length;
   $("#loading").hidden = true;
   document
-    .querySelectorAll("[data-view],#home,#free-move,#mobile-flight")
+    .querySelectorAll("[data-view]:not([data-region-view]),#home,#free-move,#mobile-flight")
     .forEach((b) => (b.disabled = false));
   goTo("overview", { preset: false });
   $("#control-mode").disabled = false;
@@ -631,8 +634,10 @@ async function loadRegion() {
     geographicBounds: buildings.geographicBounds,
     totalTriangles: buildings.totalTriangles };
   regionStreamer.setManifest(fieldRegionManifest());
+  castleSiteReady = buildings.tiles.some(matchesCastleTile);
   state.regionReady = true;
   state.regionError = null;
+  document.querySelectorAll("[data-region-view]").forEach(button => (button.disabled = false));
   const width = (buildings.bounds[2] - buildings.bounds[0]) / 1000,
     height = (buildings.bounds[3] - buildings.bounds[1]) / 1000;
   $("#region-summary").textContent = `モデル収録範囲 約${width.toFixed(1)} × ${height.toFixed(1)} km · ${buildings.tiles.length}建物区画`;
@@ -924,6 +929,7 @@ function updateLabels(id) {
 }
 function goTo(id, { preset = true } = {}) {
   if (!viewpoints[id]) return;
+  if (id === "castle" && !regionManifest) return false;
   vrFieldPanel?.selectTab("observe");
   resetFlight(flight);
   touchControls.releaseAll();
@@ -938,8 +944,9 @@ function goTo(id, { preset = true } = {}) {
   } else {
     setDesktopView(new THREE.Vector3(...v.position), new THREE.Vector3(...v.target), { preset });
   }
-  ground = 16.5;
+  ground = v.ground ?? 16.5;
   updateLabels(id);
+  if (id === "castle") regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
   if (panel) drawPanel();
 }
 function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), maxPolarAngle = Math.PI * 0.485, firstPerson = false, preset = false } = {}) {
@@ -1011,7 +1018,8 @@ function setFree(value, { preserveView = false, preserveXRStartup = false } = {}
   if (state.xr && vrWorkshop?.getState().picking) value = false;
   if (xrEntering && !state.xr) value = false;
   if (value || !preserveXRStartup) cancelXRFlightStart(xrFlightStart);
-  if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" && state.current !== "region" && !hasVRResume && !restoredWorld) goTo("east");
+  if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" && state.current !== "region" &&
+    state.current !== "castle" && !hasVRResume && !restoredWorld) goTo("east");
   keys.clear();
   creative?.clearInput({ release: !value });
   resetFlight(flight);
@@ -1146,7 +1154,7 @@ $("#enter-vr").onclick = async () => {
     xrEntering = true;
     $("#control-mode").disabled = true;
     setFree(false);
-    pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume, restoredWorld,
+    pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume, restoredWorld || state.current === "castle",
       () => creative.captureForXR(), () => captureView(camera));
     $("#enter-vr").disabled = true;
     const session = await navigator.xr.requestSession("immersive-vr", {
@@ -1505,6 +1513,7 @@ renderer.setAnimationLoop((time, frame) => {
     hotbar.update(time);
     const observer = userPosition();
     regionStreamer.update(locateStreamTarget ?? observer, quality.id, time);
+    castleLandmark.update(observer, castleSiteReady, time);
     stationDistrict.update({station: stationPosition, position: observer,
       camera: state.xr ? renderer.xr.getCamera() : camera, enabled: fieldStyle === "game", quality: quality.id,
       xr: state.xr, time, buildingRevision: regionStreamer.getBuildingRevision()});
@@ -1630,6 +1639,7 @@ window.__okazaki = {
         colorVertices:mesh.geometry.attributes.fieldColor?.count??0,textured:Boolean(mesh.material.map)}))},
     ...state,
     stationLandmark: stationLandmark.getState(),
+    castleLandmark: castleLandmark.getState(),
     stationDistrict: stationDistrict.getState(),
     device: { questBrowser },
     school: schoolClient.getState(),

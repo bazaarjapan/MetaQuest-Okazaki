@@ -119,6 +119,12 @@ test("X hides the entire menu and restores the same tab, size and mesh without c
   f.setView({ regionReady: false }); f.panel.selectTab("region");
   assert.equal(f.panel.getState().actionRects.map.enabled, false);
   assert.equal(f.panel.actionAt(...f.center("map")), null);
+  assert.equal(f.panel.actionAt(...f.center("castle")), null);
+  assert.equal(await f.panel.activate("castle"), false);
+  f.setView({ regionReady: true });
+  assert.equal(f.panel.actionAt(...f.center("castle")), "castle");
+  assert.equal(await f.panel.activate("castle"), true);
+  assert.equal(f.calls.at(-1).action, "castle");
   assert.equal(f.panel.actionAt(...f.center("return")), "return");
   f.panel.selectTab("workshop");
   const before = f.panel.getState(), exitCenter = f.center("return");
