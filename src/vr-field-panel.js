@@ -131,14 +131,12 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     }
     if (tab === "region") result.push(
       { action: "map", ...fieldRegionMapRect, enabled: Boolean(view.regionReady && !exiting) },
-      { action: "region-east", label: "駅へ戻る", x: 984, y: 196, w: 240, h: 110, enabled: !exiting },
-      { action: "castle", label: "岡崎城", x: 984, y: 322, w: 240, h: 110, enabled: Boolean(view.regionReady && !exiting) },
-      { action: "castle-guide", label: "岡崎ガイド", x: 984, y: 448, w: 232, h: 110,
-        enabled: Boolean(view.regionReady && !exiting) },
-      { action: "higashi", label: "東岡崎駅", x: 984, y: 574, w: 232, h: 102,
-        enabled: Boolean(view.regionReady && !exiting) },
-      { action: "higashi-river", label: "乙川テラス", x: 984, y: 692, w: 232, h: 102,
-        enabled: Boolean(view.regionReady && !exiting) });
+      ...[["region-east", "駅へ戻る"], ["castle", "岡崎城"], ["castle-guide", "岡崎ガイド"],
+        ["higashi", "東岡崎駅"], ["higashi-river", "乙川テラス"], ["higashi-street", "駅前通り"]]
+        .map(([action, label], i) => ({
+          action, label, x: 984, y: 196 + i * 101, w: 232, h: 88,
+          enabled: !exiting && (action === "region-east" || Boolean(view.regionReady)),
+        })));
     if (tab === "workshop") {
       const state = vrWorkshop.getState(), sx = workshopRect.w / state.canvas[0], sy = workshopRect.h / state.canvas[1];
       result.push(...state.actions.map((entry) => ({ ...entry,

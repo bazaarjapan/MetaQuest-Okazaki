@@ -2,7 +2,7 @@ import { createAvatarLabel } from "./avatar-label.js";
 import { createStationLandmark } from "./station-landmark.js";
 import { createStationSurveyVisual } from "./station-survey.js";
 import { createCastleLandmark } from "./castle-landmark.js";
-import { createHigashiLandmark } from "./higashi-landmark.js";
+import { createHigashiLandmark, createHigashiTownLandmark } from "./higashi-landmark.js";
 import { supportsHigashiReplacement } from "./higashi-survey.js";
 import { createCastleGuide } from "./castle-guide.js";
 import { castleGuideCopy } from "./castle-guide-copy.js";
@@ -203,6 +203,7 @@ const regionStreamer = createRegionStreamer(THREE, regionGroup,{fieldUniform,eve
     ? `/field/${fieldManifest.region[tile.id].file}`:`/region/${tile.texture}`})});
 const castleLandmark = createCastleLandmark(scene, { onVisibility: regionStreamer.setCastleReplacement });
 const higashiLandmark = createHigashiLandmark(scene, { onVisibility: regionStreamer.setHigashiReplacement });
+const higashiTown = createHigashiTownLandmark(scene);
 const nearField=createNearField(THREE,{maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),citySurfaceUniforms:citySurfaceMap.uniforms,gameUniform:fieldUniform});
 const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding });
 let regionManifest = null, regionUiTime = 0, castleSiteReady = false, higashiSiteReady = false;
@@ -1580,6 +1581,7 @@ renderer.setAnimationLoop((time, frame) => {
     regionStreamer.update(locateStreamTarget ?? observer, quality.id, time);
     castleLandmark.update(observer, castleSiteReady, time);
     higashiLandmark.update(observer, higashiSiteReady && fieldStyle === "game", time);
+    higashiTown.update(observer, higashiSiteReady && fieldStyle === "game", time);
     // In VR the ground clearance applies to the reference-space origin below the viewer's head.
     castleGuide.update(observer, time, Boolean(regionManifest), state.xr ? rig.position.y : observer.y);
     const guideNear = activityAllowed && castleGuide.getState().nearby;
@@ -1721,6 +1723,7 @@ window.__okazaki = {
     stationSurvey: stationSurveyVisual?.getState() ?? { hiddenTriangles: 0 },
     castleLandmark: castleLandmark.getState(),
     higashiLandmark: higashiLandmark.getState(),
+    higashiTown: higashiTown.getState(),
     castleGuide: castleGuide.getState(),
     stationDistrict: stationDistrict.getState(),
     device: { questBrowser },

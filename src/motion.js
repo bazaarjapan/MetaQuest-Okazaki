@@ -72,6 +72,17 @@ export const viewpoints = {
     question: "乙川と駅をつなぐデッキ",
     detail: "広場に騎馬像があり、川沿いの遊歩道へつながっています。",
   },
+  "higashi-street": {
+    title: "東岡崎駅前通り",
+    description: "明大寺本町の商店やホテルが並ぶ通り",
+    position: [1003, 23, -2934],
+    target: [955, 20.5, -2952],
+    vrPosition: [1003, 20.2, -2934],
+    ground: 18,
+    region: true,
+    question: "明大寺本町の駅前通り",
+    detail: "駅前通りから、乙川を渡る桜城橋へつながっています。",
+  },
 };
 export function deadzone(value, threshold = 0.18) {
   const axis = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
