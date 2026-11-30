@@ -551,6 +551,7 @@ schoolClient.subscribe((next, event) => {
   if (next.user?.color && ownColor !== next.user.color) { ownColor = next.user.color; ownAvatar.setColor(ownColor); }
   ownAvatar.setDesign(next.user?.design);
   ownAvatarLabel.setName(next.user?.name);
+  ownAvatarLabel.setHairStyle(next.user?.design?.hairStyle);
   if (!next.user) { ownColor = null; ownAvatar.setColor(0x367fab); heldSTL.clear(); }
   if (!next.world || next.connection !== "connected") { vrWorkshop.cancelPicking(); restoredWorld = null; }
   adoptSchoolPose();

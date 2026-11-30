@@ -1,4 +1,9 @@
 const segments = new Intl.Segmenter("ja", { granularity: "grapheme" });
+const defaultLabelHeight = 2.16;
+// Leave space above the tallest fitted hat and the pitched hair silhouette.
+const hairLabelHeights = new Map([
+  ["bald", 2.24], ["giant-afro", 2.70], ["mohawk", 2.48], ["giant-mohawk", 2.80],
+]);
 export function avatarNickname(value) {
   if (typeof value !== "string" || value.includes("@")) return "参加者";
   const clean = value.slice(0, 512).replace(/[\p{Cc}\p{Bidi_Control}<>\u200b\u2060-\u206f\ufeff]/gu, "").trim();
@@ -25,7 +30,10 @@ export function createAvatarLabel(THREE, { parent, documentTarget = globalThis.d
     // Streets fade without writing depth and use orders 1–6. Draw names after
     // those layers, while keeping depth testing against opaque buildings.
     sprite.renderOrder = 100;
-    sprite.position.set(0, 2.16, 0); sprite.scale.set(1.4, .35, 1); parent.add(sprite);
+    sprite.position.set(0, defaultLabelHeight, 0); sprite.scale.set(1.4, .35, 1); parent.add(sprite);
+  }
+  function setHairStyle(style) {
+    if (sprite && !disposed) sprite.position.y = hairLabelHeights.get(style) ?? defaultLabelHeight;
   }
   function setName(value) {
     if (disposed) return;
@@ -42,6 +50,6 @@ export function createAvatarLabel(THREE, { parent, documentTarget = globalThis.d
     context.textAlign = "center"; context.textBaseline = "middle";
     context.fillText(displayed, 128, 32); texture.needsUpdate = true;
   }
-  return { setName, getState: () => ({ name, displayed, count: sprite && !disposed ? 1 : 0 }),
+  return { setName, setHairStyle, getState: () => ({ name, displayed, count: sprite && !disposed ? 1 : 0 }),
     dispose() { if (disposed) return; disposed = true; sprite?.removeFromParent(); texture?.dispose(); material?.dispose(); } };
 }

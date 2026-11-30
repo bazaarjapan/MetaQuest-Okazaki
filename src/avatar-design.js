@@ -1,17 +1,26 @@
+const skirts = [
+  ["pleated", "プリーツスカート"], ["aline", "Aラインスカート"],
+  ["plaid", "チェック柄スカート"], ["denim", "デニムスカート"],
+  ["long-skirt", "ロングスカート"], ["tulle", "チュール風スカート"], ["sport-skirt", "スポーツスカート"],
+];
+const skirtStyles = new Set(skirts.map(([id]) => id));
+export const isAvatarSkirt = id => skirtStyles.has(id);
+
 // This catalog also defines the values accepted by the classroom API.
 export const avatarOptions = {
   hairStyle: [["classic", "標準"], ["crop", "ショート"], ["swept", "流し前髪"],
     ["bob", "ボブ"], ["pony", "ポニーテール"], ["buns", "おだんご"], ["spikes", "立ち上げ"], ["curls", "カール"],
     ["long", "ストレートロング"], ["braids", "ツイン三つ編み"], ["wolf", "ウルフカット"],
-    ["side-braid", "サイド三つ編み"], ["afro", "アフロ"], ["undercut", "ツーブロック"]],
+    ["side-braid", "サイド三つ編み"], ["afro", "アフロ"], ["undercut", "ツーブロック"],
+    ["bald", "スキンヘッド"], ["giant-afro", "巨大アフロ"], ["mohawk", "モヒカン"],
+    ["giant-mohawk", "巨大モヒカン"]],
   face: [["classic", "標準"], ["smile", "にっこり"], ["gentle", "おだやか"],
     ["confident", "きりっと"], ["bright", "ぱっちり"], ["freckles", "そばかす"]],
   outfit: [["classic", "標準"], ["hoodie", "パーカー"], ["jacket", "ジャケット"], ["overalls", "オーバーオール"],
     ["apron", "エプロン"], ["uniform", "制服"], ["sport", "スポーツウェア"], ["pilot", "フライトスーツ"],
     ["varsity", "スタジャン"], ["cardigan", "カーディガン"], ["street", "ストリートベスト"],
     ["sailor", "セーラーカラー"], ["techwear", "テックウェア"], ["festival", "和柄ジャケット"]],
-  bottom: [["classic", "標準パンツ"], ["pleated", "プリーツスカート"],
-    ["aline", "Aラインスカート"], ["cargo", "カーゴパンツ"]],
+  bottom: [["classic", "標準パンツ"], ["cargo", "カーゴパンツ"], ...skirts],
   accessory: [["none", "なし"], ["glasses", "メガネ"], ["cap", "キャップ"], ["beanie", "ニット帽"],
     ["helmet", "作業ヘルメット"], ["headphones", "ヘッドホン"]],
   skinTone: [["auto", "標準"], ["ivory", "アイボリー", 0xf0ceb1], ["sand", "サンド", 0xdfaa7c],
@@ -55,6 +64,11 @@ export const avatarPresets = [
   ["マリンコーデ", "long", "gentle", "sailor", "none", "ivory", "earth", "#365979", "aline"],
   ["テックストリート", "afro", "confident", "techwear", "headphones", "umber", "ink", "#38534e", "cargo"],
   ["お祭りコーデ", "side-braid", "smile", "festival", "none", "sand", "peach", "#86494f", "pleated"],
+  ["チェックの制服", "bob", "gentle", "uniform", "glasses", "sand", "chestnut", "#424a66", "plaid"],
+  ["デニムの休日", "wolf", "smile", "hoodie", "cap", "honey", "earth", "#c3794d", "denim"],
+  ["ロングとニット", "long", "gentle", "cardigan", "none", "bronze", "gold", "#e6c59d", "long-skirt"],
+  ["春のチュール", "buns", "bright", "cardigan", "none", "ivory", "rose", "#a679a8", "tulle"],
+  ["スポーツコーデ", "pony", "confident", "sport", "headphones", "umber", "ice-blue", "#209489", "sport-skirt"],
 ].map(([name, hairStyle, face, outfit, accessory, skinTone, hairColor, color, bottom]) => ({
   name, color, design: { hairStyle, face, outfit, accessory, skinTone, hairColor, ...(bottom ? { bottom } : {}) },
 }));

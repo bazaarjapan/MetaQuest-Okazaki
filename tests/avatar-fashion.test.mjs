@@ -9,10 +9,12 @@ const legacyDesign = {
   accessory: "glasses", skinTone: "sand", hairColor: "ink",
 };
 
+const newSkirts = ["plaid", "denim", "long-skirt", "tulle", "sport-skirt"];
+const newHair = ["bald", "giant-afro", "mohawk", "giant-mohawk"];
 const fashion = {
-  hairStyle: ["long", "braids", "wolf", "side-braid", "afro", "undercut"],
+  hairStyle: ["long", "braids", "wolf", "side-braid", "afro", "undercut", ...newHair],
   outfit: ["varsity", "cardigan", "street", "sailor", "techwear", "festival"],
-  bottom: ["pleated", "aline", "cargo"],
+  bottom: ["pleated", "aline", "cargo", ...newSkirts],
 };
 
 test("legacy avatar designs retain their exact API shape and only the optional bottom may be absent", () => {
@@ -44,6 +46,18 @@ function renderedMeshes(avatar) {
   return count;
 }
 
+function batchTop(batch) {
+  const matrix = new THREE.Matrix4();
+  let highest = -Infinity;
+  for (let instance = 0; instance < batch.count; instance++) {
+    batch.getMatrixAt(instance, matrix);
+    const values = matrix.elements;
+    const halfHeight = (Math.abs(values[1]) + Math.abs(values[5]) + Math.abs(values[9])) / 2;
+    highest = Math.max(highest, values[13] + halfHeight);
+  }
+  return highest;
+}
+
 test("new avatar styles have distinct instanced silhouettes and keep the shared remote draw", (t) => {
   const avatar = createBlockAvatar(THREE, { identity: "fashion-preview", batchBlocks: true });
   t.after(() => avatar.dispose());
@@ -66,16 +80,40 @@ test("new avatar styles have distinct instanced silhouettes and keep the shared 
   }
 
   const denseDesign = {
-    ...legacyDesign, hairStyle: "afro", face: "freckles", outfit: "festival", bottom: "pleated",
+    ...legacyDesign, face: "freckles", outfit: "festival",
   };
-  avatar.setDesign(denseDesign);
-  const batch = solidBatch(avatar), nearCount = batch.count;
-  const distantBatch = solidBatch(avatar, true);
-  assert.equal(distantBatch, batch);
-  assert.ok(nearCount <= 72);
-  assert.ok(distantBatch.count <= 52 && distantBatch.count < nearCount);
-  assert.equal(solidBatch(avatar).count, nearCount);
+  for (const hairStyle of ["afro", ...newHair]) {
+    for (const bottom of ["pleated", ...newSkirts]) {
+      const look = hairStyle + " " + bottom;
+      avatar.setDesign({ ...denseDesign, hairStyle, bottom });
+      const batch = solidBatch(avatar), nearCount = batch.count;
+      const distantBatch = solidBatch(avatar, true);
+      assert.equal(distantBatch, batch, look);
+      assert.ok(nearCount <= 72, look + " near " + nearCount);
+      assert.ok(distantBatch.count <= 52 && distantBatch.count < nearCount, look + " distant " + distantBatch.count);
+      assert.equal(solidBatch(avatar).count, nearCount, look);
+    }
+  }
 
   avatar.setDesign(legacyDesign);
   assert.deepEqual(transforms(avatar), legacyTransforms);
+});
+
+test("the tall hair remains visibly larger at both avatar detail levels", (t) => {
+  const avatar = createBlockAvatar(THREE, { identity: "hair-preview", batchBlocks: true });
+  t.after(() => avatar.dispose());
+  for (const distant of [false, true]) {
+    const tops = new Map();
+    for (const hairStyle of ["afro", ...newHair]) {
+      avatar.setDesign({ ...legacyDesign, hairStyle });
+      const batch = solidBatch(avatar, distant);
+      const top = batchTop(batch);
+      assert.ok(top < batch.boundingSphere.radius, hairStyle);
+      tops.set(hairStyle, top);
+    }
+    assert.ok(tops.get("afro") > tops.get("bald") + .15);
+    assert.ok(tops.get("mohawk") > tops.get("bald") + .15);
+    assert.ok(tops.get("giant-afro") > tops.get("afro") + .25);
+    assert.ok(tops.get("giant-mohawk") > tops.get("mohawk") + .25);
+  }
 });
