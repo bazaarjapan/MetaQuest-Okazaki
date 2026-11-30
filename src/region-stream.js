@@ -11,12 +11,15 @@ import { prepareParkPlaceholder } from "./okazaki-park-survey.js";
 import { keepSurveyProxyRaycast, setSurveyPlaceholderHidden } from "./region-survey.js";
 import { blendHigashiTerrain, refineHigashiTerrain } from "./higashi-terrain.js";
 import { alignHigashiBuildings, higashiFootingPositions } from "./higashi-building-ground.js";
+import { createBuildingGrounding } from "./survey-building-ground.js";
+import { okashoGroundingSurveys } from "./okasho-building-survey.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
 const RETRY_DELAY_MS = 5000;
 const PLAN_INTERVAL_MS = 500;
 const MAX_CONCURRENT = 3;
+const { align: alignOkashoBuildings, footings: okashoFootingPositions } = createBuildingGrounding(okashoGroundingSurveys);
 const surveyPreparers = [
   ["higashi", prepareHigashiPlaceholder],
   ["okasho", prepareOkashoPlaceholder],
@@ -123,7 +126,9 @@ export function createRegionStreamer(THREE, parentGroup, {
     parentGroup.remove(entry.mesh);
     entry.mesh.geometry.dispose();
     entry.seam?.geometry.dispose(); entry.seam?.material.dispose();
-    entry.footing?.geometry.dispose(); entry.footing?.material.dispose();
+    for (const part of [entry.footing, entry.fallbackFooting]) {
+      part?.geometry.dispose(); part?.material.dispose();
+    }
     if (entry.type === "terrain") {
       releaseTexture(entry.mesh.material.map);
       entry.mesh.material.dispose();
@@ -270,6 +275,18 @@ export function createRegionStreamer(THREE, parentGroup, {
     }
   }
 
+  function addFooting(mesh, positions, name, visible = true) {
+    if (!positions) return null;
+    const base = new THREE.BufferGeometry();
+    base.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    base.computeVertexNormals();
+    const footing = new THREE.Mesh(base, new THREE.MeshStandardMaterial({ color: 0x908a7c, roughness: 1 }));
+    footing.name = name;
+    footing.visible = visible;
+    mesh.add(footing);
+    return footing;
+  }
+
   async function run(task) {
     const tile = task.tile;
     let geometry = null, map = null, material = null;
@@ -289,6 +306,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       if (!live(task)) return;
       geometry = makeGeometry(data, tile);
       const groundedTriangles = alignHigashiBuildings(geometry, tile);
+      const okashoGroundedTriangles = alignOkashoBuildings(geometry, tile);
       if (tile.type === 'building') await decorateBuilding(geometry, task.controller.signal);
       if (!live(task)) return;
       const castlePlaceholder = tile.type === "building" && prepareCastlePlaceholder(geometry, tile);
@@ -324,7 +342,6 @@ export function createRegionStreamer(THREE, parentGroup, {
       }
       const seamData=tile.type==='terrain'&&coreLoop?coreSeamWall(geometry.attributes.position.array,geometry.attributes.uv.array,geometry.index.array,coreLoop):null;
       const seamTriangles=(seamData?.positions.length??0)/9;
-      const footingPositions = tile.footingPositions;
       if (tile.type === "terrain" && tile.texture) {
         map = await loadTexture(terrainTexture(tile).url, task.controller.signal);
         if (!live(task)) return;
@@ -345,7 +362,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       const poolSize = tile.type === "building" ? current.buildings : current.terrain;
       const poolTriangles = tile.type === "building" ? current.buildingTriangles : current.terrainTriangles;
       const poolLimit = tile.type === "building" ? profile.maxResident : terrainMax;
-      const triangles = geometry.index.array.length / 3 + seamTriangles + (footingPositions?.length ?? 0) / 9;
+      const triangles = geometry.index.array.length / 3 + seamTriangles + tile.footingTriangles;
       if (poolSize >= poolLimit || poolTriangles + triangles > profile.maxTriangles ||
         current.textureBytes + decodedBytes > MAX_TERRAIN_TEXTURE_BYTES)
         throw new Error("Region resident resource budget reached");
@@ -370,26 +387,22 @@ export function createRegionStreamer(THREE, parentGroup, {
       mesh.userData.regionType = tile.type;
       mesh.userData.regionTileId = tile.id;
       if (groundedTriangles) mesh.userData.higashiGroundedTriangles = groundedTriangles;
+      if (okashoGroundedTriangles) mesh.userData.okashoGroundedTriangles = okashoGroundedTriangles;
       if (heightStats) mesh.userData.heightStats = { ...heightStats };
       // The final guard is directly before attach. No awaiting occurs afterward.
       if (!live(task)) return;
-      let footing = null;
-      if (footingPositions) {
-        const base = new THREE.BufferGeometry();
-        base.setAttribute("position", new THREE.BufferAttribute(footingPositions, 3));
-        base.computeVertexNormals();
-        footing = new THREE.Mesh(base, new THREE.MeshStandardMaterial({ color: 0x908a7c, roughness: 1 }));
-        footing.name = "higashi-hillside-building-footing";
-        mesh.add(footing);
-      }
+      const footing = addFooting(mesh, tile.footingPositions, tile.footingName);
+      const fallbackFooting = addFooting(mesh, tile.fallbackFootingPositions,
+        "okasho-campus-fallback-footings", !surveyVisible.okasho);
       parentGroup.add(mesh);
       const geometryBytes = (tile.format === "region-building-v1"
         ? tile.vertices * 15 + tile.indices * 4
         : refinedTerrain ? geometry.attributes.position.count * 32 + geometry.index.array.byteLength : tile.bytes) +
         (geometry.attributes.fieldColor?.array.byteLength ?? 0);
-      resident.set(tile.id, { mesh, seam, footing, castlePlaceholder, survey, surveyPlaceholder, type: tile.type, triangles,
+      resident.set(tile.id, { mesh, seam, footing, fallbackFooting, castlePlaceholder, survey, surveyPlaceholder, type: tile.type, triangles,
         bytes: tile.bytes, geometryBytes: geometryBytes + (seamData?.positions.length ?? 0) * 4 * 8 / 3
-          + (footingPositions?.byteLength ?? 0) * 2, textureBytes: decodedBytes });
+          + ((tile.footingPositions?.byteLength ?? 0) + (tile.fallbackFootingPositions?.byteLength ?? 0)) * 2,
+        textureBytes: decodedBytes });
       if (tile.type === "building") buildingRevision++;
       geometry = map = material = null;
       negativeCache.delete(tile.id);
@@ -443,8 +456,13 @@ export function createRegionStreamer(THREE, parentGroup, {
         lastError = "Invalid or duplicate region tile metadata";
         continue;
       }
+      const higashiFooting = higashiFootingPositions(tile);
+      const footingPositions = higashiFooting ?? okashoFootingPositions(tile);
+      const fallbackFootingPositions = okashoFootingPositions(tile, { fallback: true });
       tiles.set(tile.id, { ...tile, bounds: [...tile.bounds],
-        ...(tile.origin ? { origin: [...tile.origin] } : {}), footingPositions: higashiFootingPositions(tile) });
+        ...(tile.origin ? { origin: [...tile.origin] } : {}), footingPositions, fallbackFootingPositions,
+        footingTriangles: ((footingPositions?.length ?? 0) + (fallbackFootingPositions?.length ?? 0)) / 9,
+        footingName: higashiFooting ? "higashi-hillside-building-footing" : "okasho-building-footings" });
     }
   }
 
@@ -457,8 +475,8 @@ export function createRegionStreamer(THREE, parentGroup, {
     lastPlanTime = now;
     const point = coordinates(position);
     const all = [...tiles.values()];
-    const buildingTiles = all.filter(tile => tile.type === "building").map(tile => tile.footingPositions
-      ? { ...tile, triangles: tile.triangles + tile.footingPositions.length / 9 } : tile);
+    const buildingTiles = all.filter(tile => tile.type === "building").map(tile => tile.footingTriangles
+      ? { ...tile, triangles: tile.triangles + tile.footingTriangles } : tile);
     const buildings = planRegionTiles(buildingTiles, point, qualityId);
     const nearbyTerrain = planRegionTiles(all.filter((tile) => tile.type === "terrain"), point, qualityId);
     const terrain = [];
@@ -538,8 +556,18 @@ export function createRegionStreamer(THREE, parentGroup, {
     for (const entry of resident.values()) {
       if (entry.survey !== survey || !entry.surveyPlaceholder) continue;
       setSurveyPlaceholderHidden(entry.mesh.geometry, entry.surveyPlaceholder, visible);
+      if (entry.fallbackFooting) entry.fallbackFooting.visible = !visible;
       buildingRevision++;
     }
+  }
+  function getCameraMeshes() {
+    const result = [];
+    for (const entry of resident.values()) {
+      result.push(entry.mesh);
+      if (entry.footing) result.push(entry.footing);
+      if (entry.fallbackFooting?.visible) result.push(entry.fallbackFooting);
+    }
+    return result;
   }
   return { setManifest, setCoreTerrain, update, getState, setCastleReplacement,
     setHigashiReplacement: visible => setSurveyReplacement("higashi", visible),
@@ -548,6 +576,6 @@ export function createRegionStreamer(THREE, parentGroup, {
     hasBuilding: id => resident.get(id)?.type === "building",
     getBuildingRevision: () => buildingRevision,
     getGroundMeshes: () => [...resident.values()].filter((entry) => entry.type === "terrain").map((entry) => entry.mesh),
-    getCameraMeshes: () => [...resident.values()].flatMap(entry => entry.footing ? [entry.mesh, entry.footing] : [entry.mesh]),
+    getCameraMeshes,
     getMeshes: () => [...resident.values()].map((entry) => entry.mesh), dispose };
 }

@@ -1,3 +1,5 @@
+import { createBuildingGrounding } from "./survey-building-ground.js";
+
 // Reviewed ordinary buildings on the north side of Higashi-Okazaki Station.
 // The measurements compare the original shell with the rendered terrain and
 // the GSI elevation raster. Triangle ranges use the original tile order.
@@ -37,42 +39,6 @@ const surveys = new Map([
   }],
 ]);
 
-export function alignHigashiBuildings(geometry, tile) {
-  const survey = surveys.get(tile.id);
-  if (!survey || tile.type !== "building" || tile.format !== "region-building-v1" ||
-      tile.sha256 !== survey.sha256 || tile.indices !== survey.indices || tile.scale !== 0.02 ||
-      survey.origin.some((coordinate, axis) => coordinate !== tile.origin?.[axis])) return 0;
-
-  const index = geometry.index?.array;
-  const position = geometry.attributes.position;
-  if (index?.length !== survey.indices || position?.count !== tile.vertices) return 0;
-
-  const faceDrops = new Int16Array(index.length / 3);
-  let adjusted = 0;
-  for (const [centimeters, ...ranges] of survey.drops) {
-    for (const [start, end] of ranges) {
-      faceDrops.fill(centimeters, start, end);
-      adjusted += end - start;
-    }
-  }
-  const vertexDrops = new Int16Array(position.count).fill(-1);
-  for (let face = 0; face < faceDrops.length; face++) {
-    for (let corner = 0; corner < 3; corner++) {
-      const vertex = index[face * 3 + corner];
-      const drop = faceDrops[face];
-      // A shared vertex must never drag a neighboring unreviewed face down.
-      if (vertexDrops[vertex] >= 0 && vertexDrops[vertex] !== drop) return 0;
-      vertexDrops[vertex] = drop;
-    }
-  }
-  for (let vertex = 0; vertex < vertexDrops.length; vertex++) {
-    if (vertexDrops[vertex] > 0) position.array[vertex * 3 + 1] -= vertexDrops[vertex] / 100;
-  }
-  position.needsUpdate = true;
-  geometry.computeBoundingSphere();
-  return adjusted;
-}
-
 // Footprint of b-1--6 faces 6672–6683, sampled on the refined GSI terrain.
 // The uphill side already touches the slope. Only the exposed base needs a
 // retaining face, keeping the original floor and windows at their elevation.
@@ -99,20 +65,11 @@ const hillsideFootprint = [
   [832.7319, -2742.1667, 48.5732],
 ];
 
-export function higashiFootingPositions(tile) {
-  const origin = [762.7918395996094, 42.39422130584717, -2751.138671875];
-  if (tile.id !== "b-1--6" || tile.type !== "building" || tile.format !== "region-building-v1" ||
-      tile.indices !== 53514 || tile.scale !== 0.02 || origin.some((value, axis) => value !== tile.origin?.[axis]) ||
-      tile.sha256 !== "63ebf7f1e231f107cd76029a7503325747f3f9a58ed5e3619f2d511dc9105726") return null;
-  const top = 49.22;
-  const positions = [];
-  for (let i = 0; i < hillsideFootprint.length; i++) {
-    const a = hillsideFootprint[i], b = hillsideFootprint[(i + 1) % hillsideFootprint.length];
-    const aBottom = Math.min(top, a[2] - 0.12), bBottom = Math.min(top, b[2] - 0.12);
-    const upperA = [a[0], top, a[1]], upperB = [b[0], top, b[1]];
-    const lowerA = [a[0], aBottom, a[1]], lowerB = [b[0], bBottom, b[1]];
-    if (bBottom < top) positions.push(...upperA, ...upperB, ...lowerB);
-    if (aBottom < top) positions.push(...upperA, ...lowerB, ...lowerA);
-  }
-  return Float32Array.from(positions);
-}
+surveys.set("b-1--6", {
+  origin: [762.7918395996094, 42.39422130584717, -2751.138671875],
+  indices: 53514,
+  sha256: "63ebf7f1e231f107cd76029a7503325747f3f9a58ed5e3619f2d511dc9105726",
+  footings: [[49.22, hillsideFootprint]],
+});
+
+export const { align: alignHigashiBuildings, footings: higashiFootingPositions } = createBuildingGrounding(surveys);
