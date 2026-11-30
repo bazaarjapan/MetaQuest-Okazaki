@@ -154,7 +154,7 @@ assert.equal(hash(facades), facadeAtlas.sha256);
 const facadeImage = await sharp(facades).metadata();
 assert.deepEqual([facadeImage.width, facadeImage.height, facadeImage.hasAlpha], [1024, 512, true]);
 const authoredModels = new Map([
-  ["station/okazaki-station.glb", "97c0d75649da25c402dd30859240e07fbc5731235e2c287b3c5d40f0e0423681"],
+  ["station/okazaki-station.glb", "f6bed31cff740cae701d4a75d7600259fbb33a62eb93ffd6a02242272bea1256"],
 ]);
 const { streetKitAsset, streetKitParts } = await import("../src/street-kit.js");
 const streetKit = await readFile(new URL("station/street-kit.glb", publicRoot));
