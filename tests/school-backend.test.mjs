@@ -9,6 +9,7 @@ import { roleFromClaims, verifyGoogleToken } from "../worker/google-auth.mjs";
 import { all, createSession, createUser, createWorld, first, joinWorld, requestSession, run, updateAvatar } from "../worker/school-store.mjs";
 import { parseSTL, normalizeSTLPositions, STL_LIMITS } from "../src/stl-model.js";
 import { validatePlacement, createSurfaceIndex } from "../src/placement.js";
+import { SCHOOL_CHAT_COOLDOWN_MS, SCHOOL_CHAT_MESSAGE_LIMIT } from "../src/school-chat-text.js";
 
 const origin = "https://metaquest001.gigach.net", clientId = "test.apps.googleusercontent.com";
 const migration = await readFile(new URL("../migrations/0001_school_worlds.sql", import.meta.url), "utf8");
@@ -419,6 +420,96 @@ test("STL finishes persist across eviction and restore; only the owner may chang
     const woken = new SchoolRoom(s.rooms.get(world.id).ctx, s.env, { now: () => s.now() * 1000 });
     await woken.ready; assert.deepEqual(woken.state.objects[0], painted);
   } finally { s.sqlite.close(); }
+});
+
+test("live room chat uses the current school profile and reaches only authenticated named room sockets", async (t) => {
+  const s = await setup();
+  t.after(() => s.sqlite.close());
+  const teacher = await s.user("チャット先生", "teacher"), student = await s.user("チャット生徒");
+  const removed = await s.user("失効生徒"), pending = await s.user("再入力生徒");
+  const outsider = await s.user("別の教室の先生", "teacher");
+  const world = await createWorld(s.db, teacher, {}, s.now()), another = await createWorld(s.db, outsider, {}, s.now());
+  const a = await s.connect(world.id, teacher), outside = await s.connect(another.id, outsider);
+  for (const person of [student, removed, pending]) await joinWorld(s.db, person, world.join_code, s.now());
+  const b = await s.connect(world.id, student), removedConnection = await s.connect(world.id, removed);
+  const pendingConnection = await s.connect(world.id, pending);
+  await updateAvatar(s.db, student, { name: "名前変更後の生徒" });
+  await run(s.db, "DELETE FROM school_sessions WHERE token_hash=?", removed.token_hash);
+  await run(s.db, "UPDATE school_users SET avatar_json=? WHERE id=?",
+    JSON.stringify({ name: "再入力生徒", color: "#4a90e2", namePending: true }), pending.id);
+  const stored = structuredClone(s.rooms.get(world.id).ctx.stored);
+  const text = "🍀".repeat(SCHOOL_CHAT_MESSAGE_LIMIT);
+  const packet = { type: "chat", message: text, name: "名前変更後の生徒", role: "student" };
+  const chatPackets = socket => socket.messages.filter(message => message.type === "chat");
+  const send = (socket, value) => a.room.webSocketMessage(socket, JSON.stringify({ type: "chat", ...value }));
+  await send(b.socket, { message: "  " + text + "  ", requestId: "first" });
+  assert.deepEqual(chatPackets(b.socket), [{ ...packet, requestId: "first" }]);
+  assert.deepEqual(chatPackets(a.socket), [packet]);
+  assert.deepEqual(chatPackets(outside.socket), []);
+  for (const connection of [removedConnection, pendingConnection]) {
+    assert.deepEqual(chatPackets(connection.socket), []);
+    assert.equal(connection.socket.closeCode, 1008);
+  }
+  assert.deepEqual(s.rooms.get(world.id).ctx.stored, stored);
+
+  await send(removedConnection.socket, { message: "失効後の発言", requestId: "revoked" });
+  const guest = new Socket();
+  await send(guest, { message: "未入室の発言", requestId: "guest" });
+  assert.deepEqual(chatPackets(a.socket), [packet]);
+  const late = await s.user("後から参加した生徒");
+  await joinWorld(s.db, late, world.join_code, s.now());
+  const joined = await s.connect(world.id, late);
+  assert.deepEqual(chatPackets(joined.socket), []);
+  assert.ok(joined.socket.messages.some(message => message.type === "state"));
+  assert.equal(joined.socket.messages.some(message => JSON.stringify(message).includes(text)), false);
+});
+
+test("live room chat rejects malformed packets and enforces one identity cooldown across sockets", async (t) => {
+  const s = await setup();
+  t.after(() => s.sqlite.close());
+  const teacher = await s.user("chat-teacher", "teacher"), student = await s.user("chat-student");
+  const world = await createWorld(s.db, teacher, {}, s.now());
+  await joinWorld(s.db, student, world.join_code, s.now());
+  const a = await s.connect(world.id, teacher), original = await s.connect(world.id, student);
+  const send = (socket, value, room = a.room) => room.webSocketMessage(socket, JSON.stringify({ type: "chat", ...value }));
+  const received = () => a.socket.messages.filter(packet => packet.type === "chat");
+  for (const [index, message] of [" ", 42, "a\nb", "\u2067bidi", "\u200b\uFE0F", "\uD800",
+    "あ".repeat(SCHOOL_CHAT_MESSAGE_LIMIT + 1)].entries()) {
+    const requestId = "invalid-" + index;
+    await send(original.socket, { message, requestId });
+    assert.deepEqual(original.socket.messages.at(-1), { type: "chat-error", code: "chat_invalid", requestId });
+  }
+  await send(original.socket, { message: "a", requestId: "spoof", name: "先生", role: "teacher" });
+  assert.deepEqual(original.socket.messages.at(-1), { type: "chat-error", code: "chat_invalid", requestId: "spoof" });
+  const packetsBeforeMissingId = original.socket.messages.length;
+  await send(original.socket, { message: "missing" });
+  await send(original.socket, { message: "bad ID", requestId: "x".repeat(49) });
+  assert.equal(original.socket.messages.length, packetsBeforeMissingId);
+  assert.deepEqual(received(), []);
+
+  await send(original.socket, { message: "開始🌈", requestId: "valid-1" });
+  assert.deepEqual(received(), [{ type: "chat", message: "開始🌈", name: "chat-student", role: "student" }]);
+  await send(original.socket, { message: "同じ端末の連投", requestId: "too-fast" });
+  assert.deepEqual(original.socket.messages.at(-1), { type: "chat-error", code: "chat_rate_limit", requestId: "too-fast" });
+  await send(a.socket, { message: "先生の返信", requestId: "teacher" });
+  assert.deepEqual(a.socket.messages.at(-1), {
+    type: "chat", message: "先生の返信", name: "chat-teacher", role: "teacher", requestId: "teacher",
+  });
+
+  await a.room.webSocketClose(original.socket);
+  const secondSession = await createSession(s.db, student.id, s.now());
+  const replacement = await s.connect(world.id, { ...student, token_hash: secondSession.hash });
+  await send(replacement.socket, { message: "別の端末も待機", requestId: "replacement" });
+  assert.deepEqual(replacement.socket.messages.at(-1), { type: "chat-error", code: "chat_rate_limit", requestId: "replacement" });
+  const hibernated = new SchoolRoom(s.rooms.get(world.id).ctx, s.env, { now: s.dependencies.now });
+  await hibernated.ready;
+  s.advance(SCHOOL_CHAT_COOLDOWN_MS - 1);
+  await send(replacement.socket, { message: "復帰直後も待機", requestId: "resumed" }, hibernated);
+  assert.deepEqual(replacement.socket.messages.at(-1), { type: "chat-error", code: "chat_rate_limit", requestId: "resumed" });
+  s.advance(1);
+  await send(replacement.socket, { message: "<p>そのままの文字</p>", requestId: "valid-2" }, hibernated);
+  assert.deepEqual(received().at(-1), { type: "chat", message: "<p>そのままの文字</p>", name: "chat-student", role: "student" });
+  assert.equal(received().length, 3);
 });
 
 test("pose finite/sequence/rate/size checks and session expiry remove ghosts", async () => {

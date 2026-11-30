@@ -16,11 +16,13 @@ test('unlocking or reconnecting always requires explicit movement restart',async
   const source=await readFile(new URL('../src/main.js',import.meta.url),'utf8');
   const fn=source.slice(source.indexOf('function syncActivityGate()'),source.indexOf('function adoptSchoolPose()'));
   for(const [mobile,dialog,expected] of [[true,false,false],[false,true,false],[false,false,false]]) {
-    let movement;
+    let movement, chatAvailable;
     const context=vm.createContext({activityAllowed:false,activityGate:{update:()=>true},schoolState:{},state:{ready:true,xr:false},
       ownAvatar:{group:{}},controls:{},creative:{getState:()=>({mode:'creative'})},adaptiveUi:{getState:()=>({mobile})},
-      document:{querySelector:()=>dialog?{}:null},setFree:value=>{movement=value;},checkVR(){}});
+      document:{querySelector:()=>dialog?{}:null},setFree:value=>{movement=value;},checkVR(){},
+      syncChatAvailability(){chatAvailable=context.activityAllowed;}});
     vm.runInContext(fn+';syncActivityGate();',context);
     assert.equal(context.activityAllowed,true);assert.equal(movement,expected,`mobile=${mobile} dialog=${dialog}`);
+    assert.equal(chatAvailable,true);
   }
 });

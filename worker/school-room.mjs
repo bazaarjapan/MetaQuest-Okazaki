@@ -9,6 +9,7 @@ import { avatarFlinchCooldownMs, avatarPunchCooldownMs, avatarPunchDistanceSquar
 import { stlFinish, stlSurface, validSTLFinish, validSTLSurface } from "../src/stl-appearance.js";
 import { validSTLColor, stlColor, validExhibitText } from "../src/workshop-presentation.js";
 import { sharedObjectOverlap } from "../src/workshop-access.js";
+import { normalizeSchoolChatMessage, SCHOOL_CHAT_COOLDOWN_MS, validSchoolChatRequestId } from "../src/school-chat-text.js";
 
 const DEFAULT_POSE = Object.freeze({ position: [195, 74.4, 105], yaw: 0 });
 const livePoseKey = (userId) => `live-pose:${userId}`;
@@ -42,6 +43,9 @@ export function validateTransform(value) {
 function overlaps(a, b) {
   return sharedObjectOverlap(a, { bounds: b });
 }
+function sameAvatarProfile(attachment, session) {
+  return attachment.avatarJson === session.avatar_json && attachment.avatar?.role === session.role;
+}
 
 // Plain Durable Object classes are supported by Workers. No test or auth-bypass env
 // switch exists: dependencies are an optional constructor argument used only by Node tests.
@@ -53,6 +57,7 @@ export class SchoolRoom {
     this.upgradeResponse = dependencies.upgradeResponse ?? ((client) => new Response(null, { status: 101, webSocket: client }));
     this.loadPlacement = dependencies.loadPlacement ?? (candidate => loadRegionalPlacement(env.ASSETS,candidate));
     this.sessions = new Map();
+    this.chatSentAt = new Map();
     this.assetCache = new Map();
     this.pendingPlacements = new Set();
     this.tail = Promise.resolve();
@@ -138,6 +143,7 @@ export class SchoolRoom {
       expiresAt: caller.session.expires_at, avatar: publicAvatar(caller.session), avatarJson: caller.session.avatar_json,
       pose: { position: [...savedPose.position], yaw: savedPose.yaw }, poseRestoreCommit: this.poseRestoreCommit(), lastSeq: -1,
       lastPunchAt: replaced?.lastPunchAt ?? -1e15, lastFlinchAt: replaced?.lastFlinchAt ?? -1e15,
+      lastChatAt: Math.max(replaced?.lastChatAt ?? -1e15, this.chatSentAt.get(caller.session.id) ?? -1e15),
       lastPoseAt: -1e15, lastEditAt: -1e15, lastPingAt: -1e15, lastSeenAt: this.now(), rateWindowAt: this.now(), rateCount: 0 };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
@@ -183,9 +189,10 @@ export class SchoolRoom {
       participants: this.participants(), objects: this.state.objects, assets: assets.map(assetPublic),
       snapshots: saved.map((row) => ({ id: row.id, revision: row.revision, createdAt: row.created_at })) };
   }
-  broadcast(message) {
+  broadcast(message, excludedSocket = null) {
     const data = JSON.stringify(message);
     for (const socket of this.sessions.keys()) {
+      if (socket === excludedSocket) continue;
       try { socket.send(data); }
       catch { this.remove(socket, 1011, "connection lost"); }
     }
@@ -209,7 +216,8 @@ export class SchoolRoom {
     let profileChanged = false;
     for (const [socket, attachment] of this.sessions) {
       const session = byHash.get(attachment.sessionHash);
-      const avatar = session?.id === attachment.userId ? publicAvatar(session) : null;
+      const avatar = session?.id === attachment.userId ?
+        (sameAvatarProfile(attachment, session) ? attachment.avatar : publicAvatar(session)) : null;
       if (!avatar || avatar.namePending || !(attachment.expiresAt > now && this.now() - attachment.lastSeenAt <= 60000)) this.remove(socket, 1008, "session expired");
       else if (this.refreshAvatar(attachment, session, avatar)) {
         profileChanged = true; socket.serializeAttachment(attachment);
@@ -218,7 +226,7 @@ export class SchoolRoom {
     return profileChanged;
   }
   refreshAvatar(attachment, session, avatar) {
-    if (attachment.avatarJson === session.avatar_json) return false;
+    if (sameAvatarProfile(attachment, session)) return false;
     attachment.avatarJson = session.avatar_json;
     attachment.avatar = avatar ?? publicAvatar(session);
     return true;
@@ -231,6 +239,37 @@ export class SchoolRoom {
   alarm() { return this.serial(async () => { await this.recoverRestore(); await this.pruneExpired(); this.broadcastPresence(); await this.scheduleAlarm(); }); }
   webSocketClose(socket) { return this.serial(() => { if (this.sessions.has(socket)) { this.remove(socket, 1000, "disconnected"); this.broadcastPresence(); } }); }
   webSocketError(socket) { return this.serial(() => { this.remove(socket, 1011, "connection error"); this.broadcastPresence(); }); }
+  chatError(socket, requestId, code) {
+    try { socket.send(JSON.stringify({ type: "chat-error", requestId, code })); }
+    catch { this.remove(socket, 1011, "connection lost"); }
+  }
+  async chat(socket, attachment, value) {
+    const { requestId } = value;
+    if (!validSchoolChatRequestId(requestId)) return;
+    const message = Object.keys(value).length === 3 ? normalizeSchoolChatMessage(value.message) : null;
+    if (message === null) { this.chatError(socket, requestId, "chat_invalid"); return; }
+    if (socket.readyState !== 1 || !this.state?.worldId) return;
+    const previous = Math.max(attachment.lastChatAt ?? -Infinity, this.chatSentAt.get(attachment.userId) ?? -Infinity);
+    if (this.now() - previous < SCHOOL_CHAT_COOLDOWN_MS) {
+      this.chatError(socket, requestId, "chat_rate_limit"); return;
+    }
+    // Check revocation and membership for the sender and every recipient in
+    // one indexed read. An admitted socket can survive a PIN reset briefly.
+    const count = this.sessions.size;
+    if (await this.pruneExpired() || this.sessions.size !== count) this.broadcastPresence();
+    if (this.sessions.get(socket) !== attachment || socket.readyState !== 1) return;
+    const now = this.now();
+    for (const [userId, sentAt] of this.chatSentAt) {
+      if (now - sentAt >= SCHOOL_CHAT_COOLDOWN_MS) this.chatSentAt.delete(userId);
+    }
+    this.chatSentAt.set(attachment.userId, now);
+    attachment.lastChatAt = attachment.lastSeenAt = now;
+    socket.serializeAttachment(attachment);
+    const { name, role } = attachment.avatar;
+    const packet = { type: "chat", message, name, role };
+    socket.send(JSON.stringify({ ...packet, requestId }));
+    this.broadcast(packet, socket);
+  }
   async punch(socket, attachment, restoreCommit, requestedTargetId) {
     const time = this.now(), commit = this.poseRestoreCommit();
     if (restoreCommit !== commit || (attachment.poseRestoreCommit ?? null) !== commit ||
@@ -288,6 +327,7 @@ export class SchoolRoom {
         if (typeof data !== "string" || new TextEncoder().encode(data).length > LIMITS.messageBytes) fail(413, "message_too_large");
         try { value = JSON.parse(data); } catch { fail(400, "invalid_message"); }
         if (!value || typeof value !== "object" || Array.isArray(value)) fail(400, "invalid_message");
+        if (value.type === "chat") { await this.chat(socket, attachment, value); return; }
         if (value.type === "punch") {
           const targeted = Object.hasOwn(value, "targetId");
           if (!Object.hasOwn(value, "restoreCommit") || Object.keys(value).length !== (targeted ? 3 : 2) ||
@@ -376,6 +416,12 @@ export class SchoolRoom {
         await this.commitEdit(socket,value,session,world,fingerprint);
       } catch (error) {
         if (value?.type === "punch") return;
+        if (value?.type === "chat") {
+          if (socket.readyState === 1 && validSchoolChatRequestId(value.requestId)) {
+            this.chatError(socket, value.requestId, "chat_unavailable");
+          }
+          return;
+        }
         try { socket.send(JSON.stringify({ type: "error", error: error instanceof SchoolError ? error.code : "internal_error",
           ...(validId(value?.requestId) ? { requestId: value.requestId } : {}), revision: this.state?.revision ?? 0 })); } catch { /* closed */ }
       }

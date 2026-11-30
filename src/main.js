@@ -43,6 +43,7 @@ import { createCreativeControls, constrainCreativeFeet, readControlMode, control
 import { createBlockAvatar } from "./block-avatar.js";
 import { createAvatarEditor } from "./avatar-editor.js";
 import { createSchoolClient } from "./school-client.js";
+import { createSchoolChat } from "./school-chat.js";
 import { createSchoolUI } from "./school-ui.js";
 import { createActivityGate } from "./activity-gate.js";
 import { readFieldStyle,FIELD_STYLE_KEY,createFieldBuildingMaterial,gameTerrainFile,isCoreBuildingPart } from "./field-style.js";
@@ -425,6 +426,14 @@ const avatarEditor = createAvatarEditor(THREE, { renderer, client: schoolClient,
   setFree(false); creative.clearInput({ release: true });
   return true;
 } });
+const schoolChat = createSchoolChat({ client: schoolClient, canvas: renderer.domElement,
+  canOpen: () => !document.hidden && !workshop.isPicking() && !adaptiveUi.getState().open &&
+    !document.querySelector("dialog[open]"),
+  onOpen: () => setFree(false),
+});
+function syncChatAvailability() {
+  schoolChat.setAvailable(activityAllowed && !state.xr && !xrEntering);
+}
 schoolUI = createSchoolUI({ client: schoolClient, button: $("#school-button"),
   getViewPosition: userPosition, getStation: () => stationPosition,
   onEditAvatar: () => { schoolUI.close(); $("#school-button").focus({ preventScroll: true }); avatarEditor.open(); },
@@ -513,6 +522,7 @@ let lastSchoolSnapshot = 0, restoredWorld = null;
 function syncActivityGate() {
   const previous = activityAllowed;
   activityAllowed = activityGate.update(schoolState,state.ready);
+  syncChatAvailability();
   if (!activityAllowed) { controls.enabled = false; ownAvatar.group.visible = false; }
   else if (!previous) {
     controls.enabled = creative.getState().mode === "drone" && !state.xr;
@@ -1267,6 +1277,7 @@ $("#enter-vr").onclick = async () => {
   try {
     if (!activityAllowed || !state.ready || state.qualityLoading || state.xr || xrEntering) return;
     xrEntering = true;
+    syncChatAvailability();
     $("#control-mode").disabled = true;
     setFree(false);
     pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume,
@@ -1287,6 +1298,7 @@ $("#enter-vr").onclick = async () => {
     pendingXRView = null;
   } finally {
     xrEntering = false;
+    syncChatAvailability();
     if (!state.xr) $("#control-mode").disabled = false;
   }
 };
@@ -1295,6 +1307,7 @@ renderer.xr.addEventListener("sessionstart", () => {
   hideControllerPointers();
   simulationSeconds = 0;
   state.xr = true;
+  syncChatAvailability();
   $("#control-mode").disabled = true;
   setFree(false);
   armXRFlightStart(xrFlightStart);
@@ -1337,6 +1350,7 @@ renderer.xr.addEventListener("sessionend", () => {
   hideControllerPointers();
   const view = resolveXRExitView(pendingXRView, lastXRView, () => captureView(camera));
   state.xr = false;
+  syncChatAvailability();
   hasVRResume = true; xrExitPending = false; pendingXRView = null;
   cancelExitHold(exitHold);
   vrReturnButton.setVisible(false);

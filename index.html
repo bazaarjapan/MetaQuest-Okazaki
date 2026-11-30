@@ -58,6 +58,25 @@
         <div id="rocket-hint" hidden>Z長押し：ロケット · X：停止</div>
         <button id="avatar-punch" type="button" aria-keyshortcuts="J" hidden>パンチ <kbd aria-hidden="true">J</kbd></button>
         <p id="avatar-punch-feedback" role="status" hidden></p>
+        <div id="school-chat-dock" hidden>
+          <button id="school-chat-open" type="button" aria-haspopup="dialog" aria-controls="school-chat-dialog" aria-keyshortcuts="T">
+            チャット <kbd aria-hidden="true">T</kbd><span id="school-chat-unread" hidden aria-hidden="true"></span>
+          </button>
+          <p id="school-chat-preview" hidden aria-hidden="true"></p>
+        </div>
+        <dialog id="school-chat-dialog" aria-labelledby="school-chat-title">
+          <div class="school-chat-heading">
+            <h2 id="school-chat-title">全体チャット</h2>
+            <button id="school-chat-close" type="button" aria-keyshortcuts="Escape">閉じる</button>
+          </div>
+          <div id="school-chat-log" role="log" aria-label="参加者からのメッセージ" tabindex="0"></div>
+          <p id="school-chat-empty">同じワールドに接続中の全員に届きます。</p>
+          <div class="school-chat-compose">
+            <input id="school-chat-input" type="text" aria-label="メッセージ" placeholder="メッセージを入力" autocomplete="off" enterkeyhint="send" autofocus />
+            <button id="school-chat-send" type="button" disabled>送信</button>
+          </div>
+          <p id="school-chat-status" role="status"></p>
+        </dialog>
         <button id="castle-guide-talk" type="button" aria-haspopup="dialog" hidden>岡崎ガイドと話す</button>
         <dialog id="castle-guide-dialog" aria-labelledby="castle-guide-title">
           <form method="dialog">
@@ -382,6 +401,7 @@
           <dl data-help-mode="creative">
             <dt>移動を始める</dt><dd>街の画面をクリックし、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で前後左右へ。マウスを動かすと見回せます。</dd>
             <dt>パンチ</dt><dd>近くのアバターを左クリックするか、向いて <kbd>J</kbd> を押します。STLを持っているときは、右クリックでもアバターを狙うとパンチ、地面を狙うと配置になります。</dd>
+            <dt>全体チャット</dt><dd><kbd>T</kbd> で開き、<kbd>Enter</kbd> で同じワールドの参加者に送信。<kbd>Esc</kbd> で閉じます。</dd>
             <dt>飛ぶ・降りる</dt><dd><kbd>Space</kbd> で上昇、<kbd>Shift</kbd> で下降。<kbd>Z</kbd> 長押しでロケット、<kbd>X</kbd> で空中停止。</dd>
             <dt>メニューを開く</dt><dd><kbd>Esc</kbd> で移動を止めてメニューへ。<kbd>F5</kbd> で一人称と三人称を切り替えます。</dd>
           </dl>
@@ -396,6 +416,7 @@
           <dl>
             <dt>移動を始める</dt><dd>画面下の「移動」をオンにすると、左右のスティックが出ます。</dd>
             <dt>パンチ</dt><dd>近くのアバターを向いて、画面の「パンチ」をタップします。</dd>
+            <dt>全体チャット</dt><dd>画面の「チャット」をタップし、入力して「送信」を押します。</dd>
             <dt>街を歩く・飛ぶ</dt><dd>左は上下・旋回、右は前後・左右です。少し倒すとゆっくり動き、指を離すと止まります。</dd>
           </dl>
           <a href="/manual/#mobile" target="_blank" rel="noopener">タッチ操作の手順 ↗</a>

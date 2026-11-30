@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { avatarDesign } from "../src/avatar-design.js";
+import { avatarDesign, avatarOptions } from "../src/avatar-design.js";
 import { createBlockAvatar } from "../src/block-avatar.js";
 
 const legacyDesign = {
@@ -12,7 +12,7 @@ const legacyDesign = {
 const newSkirts = ["plaid", "denim", "long-skirt", "tulle", "sport-skirt"];
 const newHair = ["bald", "giant-afro", "mohawk", "giant-mohawk"];
 const fashion = {
-  hairStyle: ["long", "braids", "wolf", "side-braid", "afro", "undercut", ...newHair],
+  hairStyle: ["long", "pony", "twin-tails", "braids", "wolf", "side-braid", "afro", "undercut", ...newHair],
   outfit: ["varsity", "cardigan", "street", "sailor", "techwear", "festival"],
   bottom: ["pleated", "aline", "cargo", ...newSkirts],
 };
@@ -21,6 +21,8 @@ test("legacy avatar designs retain their exact API shape and only the optional b
   assert.deepEqual(avatarDesign(legacyDesign), legacyDesign);
   assert.deepEqual(avatarDesign({ ...legacyDesign, bottom: "classic" }), legacyDesign);
   assert.deepEqual(avatarDesign({ ...legacyDesign, bottom: "aline" }), { ...legacyDesign, bottom: "aline" });
+  assert.equal(avatarDesign({ ...legacyDesign, hairStyle: "long" }).hairStyle, "long");
+  assert.match(avatarOptions.hairStyle.find(([id]) => id === "long")[1], /ロングヘア.*ストレート/);
 
   const { hairStyle, ...missingHair } = legacyDesign;
   for (const invalid of [missingHair, [legacyDesign], { ...legacyDesign, bottom: null },
@@ -82,7 +84,7 @@ test("new avatar styles have distinct instanced silhouettes and keep the shared 
   const denseDesign = {
     ...legacyDesign, face: "freckles", outfit: "festival",
   };
-  for (const hairStyle of ["afro", ...newHair]) {
+  for (const hairStyle of ["afro", "twin-tails", ...newHair]) {
     for (const bottom of ["pleated", ...newSkirts]) {
       const look = hairStyle + " " + bottom;
       avatar.setDesign({ ...denseDesign, hairStyle, bottom });
@@ -97,6 +99,26 @@ test("new avatar styles have distinct instanced silhouettes and keep the shared 
 
   avatar.setDesign(legacyDesign);
   assert.deepEqual(transforms(avatar), legacyTransforms);
+});
+
+test("twin tails remain on both sides behind the shoulders with or without headwear", (t) => {
+  const avatar = createBlockAvatar(THREE, { identity: "twin-tails-preview", batchBlocks: true });
+  const matrix = new THREE.Matrix4(), center = new THREE.Vector3();
+  t.after(() => avatar.dispose());
+  for (const accessory of ["none", "cap", "beanie", "helmet", "headphones"]) {
+    avatar.setDesign({ ...legacyDesign, hairStyle: "twin-tails", accessory });
+    for (const distant of [false, true]) {
+      const batch = solidBatch(avatar, distant);
+      const sides = new Set();
+      for (let i = 0; i < batch.count; i++) {
+        batch.getMatrixAt(i, matrix);
+        const { x, y, z } = center.setFromMatrixPosition(matrix);
+        if (Math.abs(x) > .28 && y > .35 && y < .55 && z > .15) sides.add(Math.sign(x));
+      }
+      assert.ok(sides.has(-1) && sides.has(1), accessory);
+      assert.ok(batchTop(batch) + 1 < 1.96, accessory);
+    }
+  }
 });
 
 test("the tall hair remains visibly larger at both avatar detail levels", (t) => {

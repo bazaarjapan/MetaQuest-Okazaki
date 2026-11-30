@@ -10,7 +10,8 @@ export const isAvatarSkirt = id => skirtStyles.has(id);
 export const avatarOptions = {
   hairStyle: [["classic", "標準"], ["crop", "ショート"], ["swept", "流し前髪"],
     ["bob", "ボブ"], ["pony", "ポニーテール"], ["buns", "おだんご"], ["spikes", "立ち上げ"], ["curls", "カール"],
-    ["long", "ストレートロング"], ["braids", "ツイン三つ編み"], ["wolf", "ウルフカット"],
+    ["long", "ロングヘア（ストレート）"], ["twin-tails", "ツインテール"],
+    ["braids", "ツイン三つ編み"], ["wolf", "ウルフカット"],
     ["side-braid", "サイド三つ編み"], ["afro", "アフロ"], ["undercut", "ツーブロック"],
     ["bald", "スキンヘッド"], ["giant-afro", "巨大アフロ"], ["mohawk", "モヒカン"],
     ["giant-mohawk", "巨大モヒカン"]],

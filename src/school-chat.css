@@ -1,0 +1,69 @@
+#school-chat-dock {
+  position: absolute; z-index: 8; left: 16px; bottom: 136px;
+  display: flex; align-items: center; gap: 8px; max-width: min(440px, calc(100% - 32px));
+  pointer-events: none;
+}
+#school-chat-dock[hidden],
+body[data-panel-open=true] #school-chat-dock { display: none; }
+#school-chat-open {
+  flex: none; pointer-events: auto; min-height: 44px; padding: 7px 10px;
+  background: #f2fbf6; color: #174c43; border-color: #76a69a;
+}
+#school-chat-open kbd { margin-left: 4px; padding: 1px 4px; border: 1px solid #9bbdb4; border-radius: 4px; }
+#school-chat-unread {
+  margin-left: 6px; padding: 2px 5px; border-radius: 6px;
+  color: #fff; background: #176457; font-size: 11px;
+}
+#school-chat-preview {
+  min-width: 0; margin: 0; padding: 7px 10px; border-radius: 8px;
+  color: #f3fff9; background: #183746f5; font-size: 13px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+#school-chat-dialog {
+  inset: auto auto calc(max(14px, env(safe-area-inset-bottom)) + var(--chat-keyboard, 0px)) max(14px, env(safe-area-inset-left));
+  position: fixed; box-sizing: border-box; margin: 0; padding: 14px;
+  width: min(460px, calc(100% - 28px)); max-width: none;
+  max-height: min(400px, calc(var(--chat-visible-height, 100dvh) - 28px)); overflow: auto;
+  background: #f9fcfb; color: #183746; border: 1px solid #82aaa3;
+  border-radius: 14px; box-shadow: 0 10px 32px #061e3366;
+}
+#school-chat-dialog[open] { display: flex; flex-direction: column; gap: 8px; }
+#school-chat-dialog::backdrop { background: #10263235; }
+.school-chat-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.school-chat-heading h2 { margin: 0; font-size: 18px; }
+#school-chat-close { min-height: 40px; padding: 5px 9px; }
+#school-chat-log {
+  min-height: 52px; max-height: 190px; overflow: auto; overscroll-behavior: contain;
+  padding: 8px 10px; border-radius: 8px; background: #eaf2f0; font-size: 14px;
+}
+#school-chat-log:empty { display: none; }
+#school-chat-log p { margin: 0; padding: 5px 0; overflow-wrap: anywhere; line-height: 1.4; }
+#school-chat-log p + p { border-top: 1px solid #cbdcd9; }
+#school-chat-log strong { margin-right: .6em; color: #0c5672; }
+#school-chat-log strong[data-role=teacher] { color: #67417d; }
+#school-chat-empty, #school-chat-status { margin: 0; font-size: 13px; line-height: 1.4; }
+#school-chat-status:empty { display: none; }
+.school-chat-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+#school-chat-input {
+  box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px; padding: 6px 10px;
+  font: inherit; font-size: 16px; color: inherit; border: 1px solid #8faea9;
+  border-radius: 8px; background: #fff;
+}
+#school-chat-input:focus-visible, #school-chat-log:focus-visible { outline: 2px solid #187765; outline-offset: 1px; }
+#school-chat-send { min-height: 44px; background: #176457; border-color: #176457; color: #fff; }
+#school-chat-send:disabled { color: #315851; background: #e2eeeb; border-color: #abc6bf; }
+@media (max-width: 800px), (max-width: 1000px) and (max-height: 500px), (pointer: coarse) {
+  #school-chat-dock { left: 8px; bottom: 124px; max-width: min(360px, calc(100% - 16px)); }
+  body[data-touch-flight=true] #school-chat-dock { bottom: 220px; }
+  #school-chat-open kbd { display: none; }
+  #school-chat-dialog {
+    inset-inline: 0; margin-inline: auto; padding: 10px;
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + var(--chat-keyboard, 0px));
+    width: min(460px, calc(100% - 16px));
+    max-height: min(360px, calc(var(--chat-visible-height, 100dvh) - 16px));
+  }
+  #school-chat-close { min-height: 44px; }
+}
+@media (min-width: 540px) and (max-width: 1000px) and (max-height: 500px) {
+  body[data-touch-flight=true] #school-chat-dock { bottom: 130px; }
+}

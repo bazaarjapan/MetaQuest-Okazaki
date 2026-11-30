@@ -1,4 +1,5 @@
 import { avatarPunchCooldownMs, validAvatarPunchTargetId } from "./avatar-punch.js";
+import { normalizeSchoolChatMessage } from "./school-chat-text.js";
 
 // Identity and room writes go only to the same-origin Worker. Tokens are never
 // persisted in browser storage; the server owns the HttpOnly session cookie.
@@ -48,12 +49,13 @@ export function createSchoolClient(options = {}) {
   const setEvery = options.setIntervalImpl ?? globalThis.setInterval;
   const clearEvery = options.clearIntervalImpl ?? globalThis.clearInterval;
   const state = { configured: false, user: null, world: null, worlds: [], assets: [], objects: [], participants: [], snapshots: [], revision: 0, restoreCommit: null, snapshotSeq: 0, connection: "guest", error: null, movementWarning: null, pendingSaves:0, saveError:false };
-  const listeners = new Set(), punchListeners = new Set(), pending = new Map();
+  const listeners = new Set(), punchListeners = new Set(), chatListeners = new Set(), pending = new Map();
   const readonlySnapshot = readonlySnapshotFactory();
   let csrf = null, nonce = null, clientId = null, authEpoch = 0, roomEpoch = 0;
   let socket = null, heartbeat = null, reconnectTimer = null, openingTimer = null, retry = 0;
   let poseSeq = 0, lastPoseAt = -Infinity, lastEditAt = -Infinity, lastFullStateRevision = -1, initialized = null, sessionRefresh = null;
   let lastSentPose = null, lastPunchAt = -Infinity;
+  let pendingChat = null;
   let editTail = Promise.resolve();
   let metadataRefresh = null;
   let movementRecoveryTimer = null;
@@ -69,6 +71,14 @@ export function createSchoolClient(options = {}) {
     const snapshot = readonlySnapshot({ ...state });
     for (const listener of listeners) { try { listener(snapshot, event, participantId); } catch { /* One view must not disable the others. */ } }
   }
+  function settleChat(error) {
+    if (!pendingChat) return;
+    const { timer, resolve, reject } = pendingChat;
+    pendingChat = null;
+    clearTimer(timer);
+    if (error) reject(new SchoolClientError(error));
+    else resolve();
+  }
   function clearRoom(code = "room_changed", keepWorld = false) {
     cancelMovementRecovery();
     roomEpoch++;
@@ -78,6 +88,7 @@ export function createSchoolClient(options = {}) {
     heartbeat = reconnectTimer = openingTimer = null;
     const old = socket; socket = null;
     try { old?.close(1000, "room left"); } catch { /* Already closed. */ }
+    settleChat(code);
     for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError(code)); }
     pending.clear(); retry = 0; poseSeq = 0; lastPoseAt = lastEditAt = -Infinity; lastFullStateRevision = -1; metadataRefresh = null;
     lastSentPose = null;
@@ -330,6 +341,20 @@ export function createSchoolClient(options = {}) {
         state.snapshotSeq++;
         if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
         emit("room");
+      } else if (value.type === "chat") {
+        const message = normalizeSchoolChatMessage(value.message);
+        if (state.connection !== "connected" || state.user?.namePending || !message ||
+            typeof value.name !== "string" || !value.name || value.name.length > 256 ||
+            !["teacher", "student"].includes(value.role)) return;
+        if (pendingChat && value.requestId === pendingChat.requestId && message === pendingChat.message) settleChat();
+        const event = Object.freeze({ message, name: value.name, role: value.role });
+        for (const listener of chatListeners) {
+          try { listener(event); } catch { /* A view must not interrupt the room connection. */ }
+        }
+      } else if (value.type === "chat-error") {
+        if (pendingChat && value.requestId === pendingChat.requestId) {
+          settleChat(["chat_invalid", "chat_rate_limit"].includes(value.code) ? value.code : "chat_unavailable");
+        }
       } else if (value.type === "punch") {
         if (state.connection !== "connected" || value.restoreCommit !== state.restoreCommit ||
             typeof value.actorId !== "string" || !idPattern.test(value.actorId) || value.targetId === value.actorId ||
@@ -415,6 +440,7 @@ export function createSchoolClient(options = {}) {
       if (heartbeat !== null) clearEvery(heartbeat); heartbeat = null;
       if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
       for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError("connection_lost")); } pending.clear();
+      settleChat("connection_lost");
       cancelMovementRecovery(); state.participants = []; state.movementWarning = null;
       // The room may acknowledge a client timeout with a normal close.
       if (retryRequested && !(code === 1000 && reason === "connected in another tab")) { scheduleReconnect(); return; }
@@ -538,6 +564,22 @@ export function createSchoolClient(options = {}) {
   }
   function subscribe(listener) { listeners.add(listener); listener(readonlySnapshot({ ...state }), "state"); return () => listeners.delete(listener); }
   function subscribePunch(listener) { punchListeners.add(listener); return () => punchListeners.delete(listener); }
+  function subscribeChat(listener) { chatListeners.add(listener); return () => chatListeners.delete(listener); }
+  async function sendChat(value) {
+    const message = normalizeSchoolChatMessage(value);
+    if (!message) throw new SchoolClientError("chat_invalid");
+    if (!state.user || state.user.namePending || !state.world || state.connection !== "connected" || socket?.readyState !== 1) {
+      throw new SchoolClientError("room_not_connected");
+    }
+    if (pendingChat) throw new SchoolClientError("chat_pending");
+    const requestId = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimer(() => settleChat("chat_timeout"), 8000);
+      pendingChat = { message, requestId, timer, resolve, reject };
+      try { socket.send(JSON.stringify({ type: "chat", message, requestId })); }
+      catch { settleChat("connection_lost"); }
+    });
+  }
   function punch(targetId = undefined) {
     const time = now();
     if (!state.user || !state.world || state.connection !== "connected" || socket?.readyState !== 1 ||
@@ -548,7 +590,7 @@ export function createSchoolClient(options = {}) {
     lastPunchAt = time;
     return true;
   }
-  function destroy() { clearRoom("client_closed"); listeners.clear(); punchListeners.clear(); authEpoch++; csrf = nonce = null; }
-  return { init, subscribe, subscribePunch, getState, prepareGoogleLogin, login, refreshSession, logout, createWorld, joinWorld, openWorld, leaveWorld,
-    loginStudent, enterClassroom, students, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, punch, destroy };
+  function destroy() { clearRoom("client_closed"); listeners.clear(); punchListeners.clear(); chatListeners.clear(); authEpoch++; csrf = nonce = null; }
+  return { init, subscribe, subscribePunch, subscribeChat, getState, prepareGoogleLogin, login, refreshSession, logout, createWorld, joinWorld, openWorld, leaveWorld,
+    loginStudent, enterClassroom, students, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, sendChat, punch, destroy };
 }
