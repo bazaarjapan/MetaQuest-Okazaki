@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { createVRFieldPanel, vrFieldPanelLayout } from "../src/vr-field-panel.js";
 import { createControllerHud } from "../src/controller-hud.js";
 import { createVRWorkshop } from "../src/vr-workshop.js";
+import { castleGuideCopy } from "../src/castle-guide-copy.js";
 
 function fixture() {
   const paintEvents = [], allocations = {};
@@ -12,6 +13,11 @@ function fixture() {
     if (name === "roundRect") return (...values) => { currentRect = values.slice(0, 4); };
     if (name === "stroke") return () => paintEvents.push({ rect: currentRect, color: target.strokeStyle });
     if (name === "fillText") return (text, x, y) => paintEvents.push({ text, x, y });
+    if (name === "measureText") return (text) => ({
+      width: [...text].reduce((width, char) => width + (char.charCodeAt(0) < 128 ? 0.5 : 1), 0)
+        * Number(target.font.match(/(\d+)px/)?.[1]),
+    });
+    if (name === "drawImage") return (image) => paintEvents.push({ image });
     return target[name] ?? (() => {});
   }, set(target, name, value) { target[name] = value; return true; } });
   const tracedThree = { ...THREE };
@@ -106,6 +112,76 @@ test("primary button surfaces have deliberate gaps, larger physical targets, and
   assert.equal(f.panel.getState().hovered, "east");
   const detached = f.panel.getState(); detached.actionRects.east.x = -1;
   assert.equal(f.panel.getState().actionRects.east.x, 448);
+  f.cleanup();
+});
+
+test("the region tab places the guide destination below the castle and gates it with map readiness", async () => {
+  const f = fixture();
+  assert.equal(f.panel.getState().actionRects["castle-guide"], undefined);
+  f.setView({ regionReady: false });
+  f.panel.selectTab("region");
+  const rects = f.panel.getState().actionRects;
+  const destination = rects["castle-guide"];
+  assert.equal(destination.w, 232);
+  assert.equal(destination.h, 110);
+  assert.ok(destination.y > rects.castle.y + rects.castle.h);
+  assert.equal(f.panel.actionAt(...f.center("castle-guide")), null);
+  assert.equal(await f.panel.activate("castle-guide"), false);
+  f.setView({ regionReady: true });
+  f.panel.update({ hoveredHands: { left: "castle-guide", right: "castle" }, time: 1500 });
+  assert.deepEqual(f.panel.getState().hoveredActions, ["castle-guide", "castle"]);
+  assert.equal(f.panel.actionAt(...f.center("castle-guide")), "castle-guide");
+  assert.equal(await f.panel.activate("castle-guide", { handedness: "left" }), true);
+  assert.equal(f.calls.at(-1).action, "castle-guide");
+  assert.equal(f.panel.actionAt(...f.center("return")), "return");
+  f.cleanup();
+});
+
+test("the observe tab offers nearby conversation and replaces only the controller HUD with the guide", async () => {
+  const f = fixture(), { panel } = f;
+  assert.equal(panel.getState().actionRects["castle-guide-talk"], undefined);
+  assert.equal(await panel.activate("castle-guide-talk"), false);
+  f.setView({ guideNear: true });
+  panel.update({ hovered: "castle-guide-talk", time: 1500 });
+  const { free, "castle-guide-talk": talk } = panel.getState().actionRects;
+  assert.equal(free.y, talk.y);
+  assert.ok(free.x + free.w < talk.x);
+  assert.equal(panel.actionAt(...f.center("free")), "free");
+  assert.equal(panel.actionAt(...f.center("castle-guide-talk")), "castle-guide-talk");
+  assert.equal(await panel.activate("castle-guide-talk"), true);
+  assert.equal(f.calls.at(-1).action, "castle-guide-talk");
+
+  f.setView({ guideOpen: true });
+  f.paintEvents.length = 0;
+  panel.update({ time: 1600 });
+  assert.equal(panel.getState().actionRects["castle-guide-talk"], undefined);
+  assert.deepEqual(panel.getState().hoveredActions, []);
+  assert.equal(f.hud.getState().hands.left.embeddedVisible, false);
+  assert.ok(!f.paintEvents.some((event) => event.image));
+  assert.ok(f.paintEvents.some((event) => event.text === castleGuideCopy.title));
+  assert.equal(f.paintEvents.filter((event) => event.x === 64 && event.y >= 534 && event.y < 600)
+    .map((event) => event.text).join(""), castleGuideCopy.greeting);
+  for (const [index, fact] of castleGuideCopy.facts.entries()) {
+    const x = 88 + index * 580;
+    assert.ok(f.paintEvents.some((event) => event.text === fact.title && event.x === x));
+    assert.equal(f.paintEvents.filter((event) => event.x === x && event.y >= 684 && event.y < 811)
+      .map((event) => event.text).join(""), fact.text);
+  }
+  assert.equal(panel.actionAt(...f.center("return")), "return");
+  assert.equal(await panel.activate("tab-workshop"), true);
+  assert.equal(f.vrWorkshop.getState().visible, true);
+  assert.equal(await panel.activate("tab-observe"), true);
+  assert.equal(panel.actionAt(...f.center("castle-guide-close")), "castle-guide-close");
+  assert.equal(await panel.activate("castle-guide-close"), true);
+  assert.equal(f.calls.at(-1).action, "castle-guide-close");
+
+  f.setView({ guideOpen: false, guideNear: false });
+  f.paintEvents.length = 0;
+  panel.update({ time: 1700 });
+  assert.equal(panel.getState().actionRects["castle-guide-close"], undefined);
+  assert.equal(panel.getState().actionRects.free.w, 1184);
+  assert.equal(f.hud.getState().hands.left.embeddedVisible, true);
+  assert.ok(f.paintEvents.some((event) => event.image === f.hud.getCanvases().left));
   f.cleanup();
 });
 

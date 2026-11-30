@@ -17,12 +17,34 @@ main, body[data-panel-open=true] main { grid-template-columns: minmax(0,1fr); }
 .observe-actions #open-workshop:disabled { background: #d8e5e1; color: #556e66; border-color: #c9d8d3; }
 .explore-tools h2 { margin: 0 0 8px; font-size: 15px; color: #173f46; }
 #panel-observe .question { margin-bottom: 0; }
-#viewpoints { grid-template-columns: repeat(4,minmax(0,1fr)); }
+#viewpoints { grid-template-columns: repeat(3,minmax(0,1fr)); }
 @media (max-width: 480px) {
   #viewpoints { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 #viewpoints .view { text-align: center; justify-content: center; min-height: 65px; }
 #viewpoints .view-number, #viewpoints .view-icon { display: none; }
+#castle-guide-talk {
+  position: absolute; z-index: 6; bottom: calc(150px + env(safe-area-inset-bottom,0px)); left: 50%;
+  transform: translateX(-50%); min-height: 44px; padding: 9px 16px; border-radius: 12px;
+  color: #fff; background: #14584f; border: 1px solid #a0dfcf; box-shadow: 0 4px 16px #0d242b66;
+  font-weight: 700; white-space: nowrap;
+}
+#viewport:has(> #held-item-controls:not([hidden])) #castle-guide-talk {
+  bottom: calc(218px + env(safe-area-inset-bottom,0px));
+}
+#castle-guide-talk:hover, #castle-guide-talk:focus-visible { background: #1e7468; }
+#castle-guide-dialog {
+  width: min(500px,calc(100vw - 28px)); max-height: calc(100dvh - 28px); box-sizing: border-box;
+  overflow: auto; padding: 20px; margin: auto; border: 1px solid #669d91; border-radius: 18px;
+  background: #f9fdfb; color: #133e40; box-shadow: 0 12px 48px #061e3380;
+}
+#castle-guide-dialog::backdrop { background: #09253384; }
+#castle-guide-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+#castle-guide-dialog h2, #castle-guide-dialog dl { margin: 0; }
+#castle-guide-dialog button { min-height: 42px; padding: 7px 12px; flex: none; }
+#castle-guide-greeting { margin: 14px 0; font-weight: 650; }
+#castle-guide-facts dt { font-weight: 750; margin-top: 12px; color: #176457; }
+#castle-guide-facts dd { margin: 3px 0 0; line-height: 1.65; }
 #control-panel .movement-note { font-size: 12px; line-height: 1.8; }
 #control-panel .panel-caption { font-size: 12px; }
 #control-panel .panel-footer { display: flex; align-items: center; gap: 16px; }
