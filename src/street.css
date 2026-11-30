@@ -24,10 +24,13 @@ main, body[data-panel-open=true] main { grid-template-columns: minmax(0,1fr); }
 #viewpoints .view { text-align: center; justify-content: center; min-height: 65px; }
 #viewpoints .view-number, #viewpoints .view-icon { display: none; }
 #castle-guide-talk {
-  position: fixed; z-index: 6; bottom: calc(112px + env(safe-area-inset-bottom,0px)); left: 50%;
+  position: absolute; z-index: 6; bottom: calc(150px + env(safe-area-inset-bottom,0px)); left: 50%;
   transform: translateX(-50%); min-height: 44px; padding: 9px 16px; border-radius: 12px;
   color: #fff; background: #14584f; border: 1px solid #a0dfcf; box-shadow: 0 4px 16px #0d242b66;
   font-weight: 700; white-space: nowrap;
+}
+#viewport:has(> #held-item-controls:not([hidden])) #castle-guide-talk {
+  bottom: calc(218px + env(safe-area-inset-bottom,0px));
 }
 #castle-guide-talk:hover, #castle-guide-talk:focus-visible { background: #1e7468; }
 #castle-guide-dialog {

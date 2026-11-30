@@ -121,7 +121,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
       result.push(
         ...[["overview", "上空", 40], ["east", "東側", 448], ["west", "西側", 856]]
           .map(([action, label, x]) => ({ action, label, x, y: 198, w: 384, h: 110, enabled: !exiting })),
-        { action: "free", label: `自由移動 ${view.free ? "ON" : "OFF"}`, x: 40, y: 330,
+        { action: "free", label: view.guideOpen ? "移動を再開" : `自由移動 ${view.free ? "ON" : "OFF"}`, x: 40, y: 330,
           w: showGuideButton ? 580 : 1184, h: 96, enabled: !exiting });
       if (showGuideButton) result.push({
         action: view.guideOpen ? "castle-guide-close" : "castle-guide-talk",

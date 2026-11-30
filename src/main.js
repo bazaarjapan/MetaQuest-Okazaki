@@ -324,7 +324,6 @@ guideTalk.onclick = () => {
   if (!activityAllowed || state.xr || xrEntering || guideTalk.hidden ||
       document.querySelector("dialog[open]") || !castleGuide.getState().nearby) return;
   setFree(false);
-  document.exitPointerLock?.();
   guideDialog.showModal();
 };
 window.addEventListener("keydown", (event) => {
@@ -1049,6 +1048,7 @@ function setFree(value, { preserveView = false, preserveXRStartup = false } = {}
   if (value && !state.xr && (document.hidden || document.querySelector("dialog[open]"))) value = false;
   if (state.xr && vrWorkshop?.getState().picking) value = false;
   if (xrEntering && !state.xr) value = false;
+  if (value) vrGuideOpen = false;
   if (value || !preserveXRStartup) cancelXRFlightStart(xrFlightStart);
   if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" &&
       !["region", "castle", "castle-guide"].includes(state.current) && !hasVRResume && !restoredWorld) goTo("east");
@@ -1396,7 +1396,10 @@ function xrMove(dt, now, viewerTransform) {
   const action = updateExitHold(exitHold, { pressed: Boolean(leftSource?.gamepad.buttons[4]?.pressed),
     available: Boolean(leftSource), now });
   vrReturnButton.update({ progress: action.progress });
-  if (action.toggleGuide) vrFieldPanel.toggleExpanded();
+  if (action.toggleGuide) {
+    vrGuideOpen = false;
+    vrFieldPanel.toggleExpanded();
+  }
   if (action.exit) { returnTo2D(); return; }
   if (!activityAllowed) return; // Always retain the emergency X-hold exit.
   // Three.js refreshes controller.visible from the current XR target-ray pose.

@@ -56,6 +56,17 @@
           <button id="ground-pick-cancel" type="button" aria-describedby="ground-pick-hint">編集に戻る</button>
         </div>
         <div id="rocket-hint" hidden>Z長押し：ロケット · X：停止</div>
+        <button id="castle-guide-talk" type="button" aria-haspopup="dialog" hidden>岡崎ガイドと話す</button>
+        <dialog id="castle-guide-dialog" aria-labelledby="castle-guide-title">
+          <form method="dialog">
+            <header>
+              <h2 id="castle-guide-title"></h2>
+              <button type="submit" autofocus>閉じる</button>
+            </header>
+            <p id="castle-guide-greeting"></p>
+            <dl id="castle-guide-facts"></dl>
+          </form>
+        </dialog>
       </section>
       <aside id="control-panel" aria-label="街の操作パネル">
         <div class="panel-heading">
@@ -214,17 +225,6 @@
         >・<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank" rel="noopener">国土地理院最適化ベクトルタイル（加工）</a>　広域標高はライブ取得</span
       ><span>1.10.22 · 生徒はIDログイン · 先生はGoogle · 共通ワールド</span>
     </footer>
-    <button id="castle-guide-talk" type="button" aria-haspopup="dialog" hidden>岡崎ガイドと話す</button>
-    <dialog id="castle-guide-dialog" aria-labelledby="castle-guide-title">
-      <form method="dialog">
-        <header>
-          <h2 id="castle-guide-title"></h2>
-          <button type="submit" autofocus>閉じる</button>
-        </header>
-        <p id="castle-guide-greeting"></p>
-        <dl id="castle-guide-facts"></dl>
-      </form>
-    </dialog>
     <dialog id="workshop-dialog" aria-labelledby="workshop-title">
       <div class="workshop-heading">
       <h2 id="workshop-title">STL作品 · 場所と編集</h2>
