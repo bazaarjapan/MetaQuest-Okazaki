@@ -118,7 +118,7 @@ export function createCastleGuide(THREE, { scene, heightAt, documentTarget = glo
   let ground = null, lastHeightCheck = -Infinity;
   let nearby = false, waveAt = -Infinity, waveReady = true, lastFrame = null;
 
-  function update(observer, time, enabled) {
+  function update(observer, time, enabled, referenceHeight = observer.y) {
     const dx = observer.x - castleGuideSite.x;
     const dz = observer.z - castleGuideSite.z;
     const distance = Math.hypot(dx, dz);
@@ -148,7 +148,7 @@ export function createCastleGuide(THREE, { scene, heightAt, documentTarget = glo
       figure.guide.visible = false;
       scene.add(figure.guide);
     }
-    const elevationDelta = Math.abs(observer.y - ground);
+    const elevationDelta = Math.abs(referenceHeight - ground);
     nearby = distance <= castleGuideTalkDistance && elevationDelta <= 3.6;
     if (nearby && waveReady) {
       waveAt = time;
