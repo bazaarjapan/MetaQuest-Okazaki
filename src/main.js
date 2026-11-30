@@ -249,6 +249,7 @@ let schoolState = schoolClient.getState();
 let schoolUI;
 let placementEnvironment = { terrain: null, obstacles: [], bounds: [-320, -381, 315, 372], terrainMeshes: [] };
 const regionalPlacementEnvironment=createRegionalPlacementEnvironment({getCore:()=>placementEnvironment,getManifest:()=>regionManifest,getMeshes:()=>regionStreamer.getMeshes()});
+const stlPlacementEnvironment=candidate=>regionalPlacementEnvironment(candidate,{includeBuildings:false});
 const streetScenery=createStreetScenery({scene,getEnvironment:regionalPlacementEnvironment});
 const vectorStreets=createVectorStreets({scene,citySurfaceUniforms:citySurfaceMap.uniforms,getIndex:mesh=>mesh===terrainMesh?placementEnvironment.terrain:null});
 const ambientTraffic=createAmbientTraffic({scene,getEnvironment:regionalPlacementEnvironment});
@@ -267,14 +268,14 @@ $('#movement-sound').onchange=changeSound;$('#movement-volume').oninput=changeSo
 document.addEventListener('visibilitychange',()=>{if(document.hidden)movementAudio.stop();});
 const exhibitLabels=createExhibitLabels(scene);
 const workshop = createWorkshop(THREE, { scene, renderer, domElement: renderer.domElement, camera,
-  getEnvironment: regionalPlacementEnvironment, getViewPosition: userPosition,
+  getEnvironment: stlPlacementEnvironment, getViewPosition: userPosition,
   getStation: () => stationPosition, onLocate: locateWorkshopObject,
   schoolClient, isXR: () => state.xr,
   onStartPicking: () => adaptiveUi.close({ restoreFocus: false }),
   onRequireLogin: () => schoolUI?.open(),
   onChange: () => { renderer.shadowMap.needsUpdate = true; } });
 const hotbar = createHotbar({ workshop, getUser: () => schoolState.user, scene, camera, canvas: renderer.domElement,
-  getEnvironment: regionalPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getMeshes().filter(mesh=>mesh.userData.regionType==='building')],
+  getEnvironment: stlPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getMeshes().filter(mesh=>mesh.userData.regionType==='building')],
   isXR: () => state.xr, isXRPending: () => xrEntering || creative?.getState().suspendedXR, menu: adaptiveUi,
   onActivate: () => {
     if (!activityAllowed || !state.ready || adaptiveUi.getState().mobile || questBrowser ||
@@ -1293,7 +1294,7 @@ for (let i = 0; i < 2; i++) {
     if (workshop.getState().canEdit) {
       if (vrWorkshop.getState().picking) {
         // Placement uses loaded real core/regional terrain, never roofs or a fake plane.
-        const terrainHit = controllerRaycaster.intersectObjects(regionalPlacementEnvironment().terrainMeshes, false)[0];
+        const terrainHit = controllerRaycaster.intersectObjects(stlPlacementEnvironment().terrainMeshes, false)[0];
         if (terrainHit && workshop.moveSelected(terrainHit.point.toArray()).valid) {
           Promise.resolve(vrWorkshop.activate("picked")).then(accepted => {
             if (accepted) acceptedControllerSelection(controller, source, session);

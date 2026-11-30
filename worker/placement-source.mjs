@@ -13,6 +13,7 @@ export const CORE_SOURCE_HASHES = Object.freeze({
   "mesh-4.bin": "3dc800f81fbdd08d31879544e066eddd4ed21407c264de103d0f4108dbf135a7",
 });
 const surfaces = new WeakMap();
+const terrainSurfaces = new WeakMap();
 async function checkedAsset(binding, file) {
   const response = await binding.fetch(new Request(`https://metaquest001.gigach.net/city/${file}`));
   if (!response.ok) fail(503, "placement_source_unavailable");
@@ -27,14 +28,16 @@ export function decodeCoreMesh(data, part) {
   if (!positions.every(Number.isFinite) || !indices.every((index) => index < part.vertices)) fail(503, "invalid_core_mesh");
   return { positions, indices };
 }
-export async function loadCorePlacement(binding) {
+export async function loadCorePlacement(binding, { includeBuildings = true } = {}) {
   if (!binding) fail(503, "placement_source_unavailable");
-  if (surfaces.has(binding)) return surfaces.get(binding);
+  const cache = includeBuildings ? surfaces : terrainSurfaces;
+  if (cache.has(binding)) return cache.get(binding);
   const task = (async () => {
     const manifest = JSON.parse(new TextDecoder().decode(await checkedAsset(binding, "manifest.json")));
     const obstacles = [];
     let terrain = null, bounds = null, rim = null;
     for (const part of manifest.parts) {
+      if (!includeBuildings && part.texture !== "Texture-001.png") continue;
       if (!Object.hasOwn(CORE_SOURCE_HASHES, part.file)) fail(503, "invalid_core_mesh");
       const decoded = decodeCoreMesh(await checkedAsset(binding, part.file), part);
       const index = createSurfaceIndex(decoded.positions, decoded.indices);
@@ -49,10 +52,10 @@ export async function loadCorePlacement(binding) {
         bounds = [minX, minZ, maxX, maxZ];
       } else obstacles.push(index);
     }
-    if (!terrain || obstacles.length !== 4 || !bounds.every(Number.isFinite)) fail(503, "placement_source_unavailable");
+    if (!terrain || (includeBuildings && obstacles.length !== 4) || !bounds.every(Number.isFinite)) fail(503, "placement_source_unavailable");
     return { terrain, obstacles, bounds, rim };
   })();
-  surfaces.set(binding, task);
+  cache.set(binding, task);
   try { return await task; }
-  catch (error) { surfaces.delete(binding); throw error; }
+  catch (error) { cache.delete(binding); throw error; }
 }

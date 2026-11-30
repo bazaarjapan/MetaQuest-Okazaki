@@ -20,13 +20,13 @@ function explainError(error) {
   if (/owner/.test(message)) return "変更できるのは自分の作品だけです。";
   if (/asset_already_placed/.test(message)) return "このSTLは設置済みです。左長押しで回収してから置き直してください。";
   if (/own_object_limit/.test(message)) return "同時に置ける自分の作品は10点までです。先に回収してください。";
-  if (/overlap/.test(message)) return "元の建物や他の作品に重なっています。別の場所を選んでください。";
+  if (/overlap/.test(message)) return "設置済みのSTL作品に重なっています。別の場所を選んでください。";
   if (/asset_limit|quota/.test(message)) return "自分のSTLはワールドごとに10個・合計25MiBまでです。";
   if (/world_triangle_limit/.test(message)) return "ワールド全体の作品は20万三角形までです。";
   if (/world_object_limit/.test(message)) return "ワールドの作品数が上限に達しています。";
   if (/disconnected|connection/.test(message)) return "共同ワールドに接続してから操作してください。";
   if (/placement_source_unavailable/.test(message)) return "地面の標高データを取得できませんでした。STLは手元に残っています。少し待って再度置いてください。";
-  if (/still loading/.test(message)) return "周辺の地面と建物を読み込んでいます。近づいて少し待ってください。";
+  if (/still loading/.test(message)) return "周辺の地面を読み込んでいます。近づいて少し待ってください。";
   if (/outside the editable region/.test(message)) return "表示できる岡崎の街の範囲からはみ出しています。";
   if (/terrain|terrain contact/.test(message)) return "作品の下全体の実地形を確認できません。近づいて地面の読み込みを待つか、別の場所を選んでください。";
   if (/dimensions/.test(message)) return "作品の大きさは各方向100mまでです。縮尺を小さくしてください。";

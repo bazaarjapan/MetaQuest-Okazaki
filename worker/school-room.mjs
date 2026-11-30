@@ -415,7 +415,7 @@ export class SchoolRoom {
     if (this.state.objects.reduce((sum, object) => sum + (object.id === current?.id ? 0 : object.triangles), asset.triangles) > LIMITS.worldTriangles) fail(409, "world_triangle_limit");
     const transform = validateTransform(value), model = await this.model(asset);
     const candidate={ positions: model.positions, ...transform };
-    const placement = validatePlacement(candidate, environment);
+    const placement = validatePlacement(candidate, { ...environment, obstacles: [] });
     if (!placement.valid) fail(409, "invalid_placement", placement.error);
     if (placement.bounds.max.some((n, axis) => n - placement.bounds.min[axis] > LIMITS.objectMeters)) fail(409, "object_size_limit");
     if (this.state.objects.some((object) => object.id !== current?.id && overlaps(placement.bounds, object.bounds))) fail(409, "object_overlap");

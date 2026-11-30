@@ -280,14 +280,13 @@ test("browser number shortcuts with Ctrl, Meta or Alt are not captured",()=>{
   assert.equal(prevented,0); assert.equal(h.calls,0);
 });
 
-test("held STL places on visible terrain only, never sky or occluded ground",async()=>{
+test("held STL aims through city buildings but still requires terrain and respects placed works",async()=>{
   const h=harness(), event={clientX:400,clientY:300};await h.selectDraft();
   // Ignore existing fixture object for the unoccluded terrain case.
   h.workshop.group.children=[];
   await h.hotbar.place(event);assert.equal(h.commits,0);
   h.setGround([{distance:10}]);assert.equal(h.hotbar.pointerContext(event).mode,"place");
-  h.setObstacles([{distance:5}]);await h.hotbar.place(event);assert.equal(h.commits,0);
-  h.setObstacles([]);h.workshop.group.children=[{userData:{},distance:4}];
+  h.setObstacles([{distance:5}]);h.workshop.group.children=[{userData:{},distance:4}];
   await h.hotbar.place(event);assert.equal(h.commits,0);
   h.workshop.group.children=[{userData:{isDraft:true},distance:4}];
   assert.equal(h.hotbar.pointerContext(event).mode,"place");
