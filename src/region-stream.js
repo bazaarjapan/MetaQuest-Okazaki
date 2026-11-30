@@ -9,6 +9,7 @@ import { prepareHigashiPlaceholder } from "./higashi-survey.js";
 import { prepareOkashoPlaceholder } from "./okasho-survey.js";
 import { keepSurveyProxyRaycast, setSurveyPlaceholderHidden } from "./region-survey.js";
 import { blendHigashiTerrain, refineHigashiTerrain } from "./higashi-terrain.js";
+import { alignHigashiBuildings } from "./higashi-building-ground.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -280,6 +281,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       await verifyHash(data, tile.sha256);
       if (!live(task)) return;
       geometry = makeGeometry(data, tile);
+      const groundedTriangles = alignHigashiBuildings(geometry, tile);
       if (tile.type === 'building') await decorateBuilding(geometry, task.controller.signal);
       if (!live(task)) return;
       const castlePlaceholder = tile.type === "building" && prepareCastlePlaceholder(geometry, tile);
@@ -357,6 +359,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       mesh.receiveShadow = false;
       mesh.userData.regionType = tile.type;
       mesh.userData.regionTileId = tile.id;
+      if (groundedTriangles) mesh.userData.higashiGroundedTriangles = groundedTriangles;
       if (heightStats) mesh.userData.heightStats = { ...heightStats };
       // The final guard is directly before attach. No awaiting occurs afterward.
       if (!live(task)) return;
