@@ -1,3 +1,5 @@
+import { castleGuideCopy } from "./castle-guide-copy.js";
+
 export const vrFieldPanelLayout = Object.freeze({
   position: Object.freeze([0, 0, -1.8]),
   size: Object.freeze([1.4, 1.12]),
@@ -17,6 +19,43 @@ const pointerHands = Object.freeze(["left", "right"]);
 const pointerColors = Object.freeze({ left: "#6fe7ff", right: "#ffce75" });
 const clickFlashMs = 180;
 const isKnownHand = (hand) => hand === "left" || hand === "right";
+
+function drawWrappedText(context, text, x, y, width, lineHeight) {
+  let line = "";
+  for (const character of text) {
+    if (line && context.measureText(line + character).width > width) {
+      context.fillText(line, x, y);
+      y += lineHeight;
+      line = "";
+    }
+    line += character;
+  }
+  if (line) context.fillText(line, x, y);
+}
+
+function drawCastleGuide(context) {
+  context.textAlign = "left";
+  context.fillStyle = "#b9f1dc";
+  context.font = "bold 40px sans-serif";
+  context.fillText(castleGuideCopy.title, 64, 486, 1136);
+  context.fillStyle = "#f0f7f8";
+  context.font = "32px sans-serif";
+  drawWrappedText(context, castleGuideCopy.greeting, 64, 534, 1136, 38);
+
+  for (const [index, fact] of castleGuideCopy.facts.entries()) {
+    const x = 64 + index * 580;
+    context.fillStyle = "#1b3546";
+    context.beginPath();
+    context.roundRect(x, 600, 556, 211, 16);
+    context.fill();
+    context.fillStyle = "#b9f1dc";
+    context.font = "bold 32px sans-serif";
+    context.fillText(fact.title, x + 24, 642, 508);
+    context.fillStyle = "#f0f7f8";
+    context.font = "30px sans-serif";
+    drawWrappedText(context, fact.text, x + 24, 684, 508, 36);
+  }
+}
 
 /** One shared texture and mesh own every visible in-headset control. */
 export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
@@ -77,15 +116,25 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     if (!expanded) return [];
     const view = getViewState(), result = [returnRect()];
     result.push(...tabs.map((entry) => ({ ...entry, enabled: !exiting })));
-    if (tab === "observe") result.push(
-      ...[["overview", "上空", 40], ["east", "東側", 448], ["west", "西側", 856]]
-        .map(([action, label, x]) => ({ action, label, x, y: 198, w: 384, h: 110, enabled: !exiting })),
-      { action: "free", label: `自由移動 ${view.free ? "ON" : "OFF"}`, x: 40, y: 330,
-        w: 1184, h: 96, enabled: !exiting });
+    if (tab === "observe") {
+      const showGuideButton = view.guideOpen || view.guideNear;
+      result.push(
+        ...[["overview", "上空", 40], ["east", "東側", 448], ["west", "西側", 856]]
+          .map(([action, label, x]) => ({ action, label, x, y: 198, w: 384, h: 110, enabled: !exiting })),
+        { action: "free", label: `自由移動 ${view.free ? "ON" : "OFF"}`, x: 40, y: 330,
+          w: showGuideButton ? 580 : 1184, h: 96, enabled: !exiting });
+      if (showGuideButton) result.push({
+        action: view.guideOpen ? "castle-guide-close" : "castle-guide-talk",
+        label: view.guideOpen ? "案内を閉じる" : "案内役と話す",
+        x: 644, y: 330, w: 580, h: 96, enabled: !exiting,
+      });
+    }
     if (tab === "region") result.push(
       { action: "map", ...fieldRegionMapRect, enabled: Boolean(view.regionReady && !exiting) },
       { action: "region-east", label: "駅へ戻る", x: 984, y: 196, w: 240, h: 110, enabled: !exiting },
-      { action: "castle", label: "岡崎城", x: 984, y: 322, w: 240, h: 110, enabled: Boolean(view.regionReady && !exiting) });
+      { action: "castle", label: "岡崎城", x: 984, y: 322, w: 240, h: 110, enabled: Boolean(view.regionReady && !exiting) },
+      { action: "castle-guide", label: "岡崎ガイド", x: 984, y: 448, w: 232, h: 110,
+        enabled: Boolean(view.regionReady && !exiting) });
     if (tab === "workshop") {
       const state = vrWorkshop.getState(), sx = workshopRect.w / state.canvas[0], sy = workshopRect.h / state.canvas[1];
       result.push(...state.actions.map((entry) => ({ ...entry,
@@ -95,19 +144,22 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     return result;
   }
   function synchronizeContent(time) {
-    controllerHud.setEmbeddedVisible(mesh.visible && expanded && tab === "observe");
+    controllerHud.setEmbeddedVisible(mesh.visible && expanded && tab === "observe" && !getViewState().guideOpen);
     vrWorkshop.update({ xr: mesh.visible, visible: interactive && expanded && tab === "workshop",
       hover: hovered, time: time / 1000 });
   }
   function draw(time, force = false) {
     const view = getViewState(), hud = controllerHud.getState(), workshop = vrWorkshop.getState();
+    const showingGuide = tab === "observe" && Boolean(view.guideOpen);
     const key = JSON.stringify({ visible: mesh.visible, expanded, tab, hovered, hoveredHands,
       flashLeft: flashes.left.action, flashRight: flashes.right.action, exiting,
       progress: Math.round(progress * 100), free: view.free,
       location: view.location,
       horizontal: Number(view.horizontalSpeed ?? 0).toFixed(1), vertical: Number(view.verticalSpeed ?? 0).toFixed(1),
       regionReady: view.regionReady, mapSecond: tab === "region" ? Math.floor(time / 1000) : 0,
-      hud: tab === "observe" ? hud.renderCount : 0, workshop: tab === "workshop" ? workshop.redraws : 0 });
+      guideNear: tab === "observe" && Boolean(view.guideNear), showingGuide,
+      hud: tab === "observe" && !showingGuide ? hud.renderCount : 0,
+      workshop: tab === "workshop" ? workshop.redraws : 0 });
     if (!force && (key === lastKey || time - lastDraw < 1000 / vrFieldPanelLayout.maxRefreshHz)) return;
     lastKey = key; lastDraw = time; redraws++;
     const c = canvas.getContext("2d");
@@ -136,22 +188,26 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     };
     const list = actions();
     if (expanded) {
-      for (const entry of tabs) drawButton(entry, tab === entry.tab);
+      for (const entry of list) {
+        if (entry.tab) drawButton(entry, tab === entry.tab);
+        else if (tab !== "workshop" && entry.action !== "return" && entry.label) drawButton(entry);
+      }
       if (tab === "observe") {
-        for (const entry of list.filter((entry) => ["overview", "east", "west", "free"].includes(entry.action))) drawButton(entry);
-        const canvases = controllerHud.getCanvases();
-        c.drawImage(canvases.left, 40, 442, 540, 380);
-        c.drawImage(canvases.right, 684, 442, 540, 380);
+        if (showingGuide) drawCastleGuide(c);
+        else {
+          const canvases = controllerHud.getCanvases();
+          c.drawImage(canvases.left, 40, 442, 540, 380);
+          c.drawImage(canvases.right, 684, 442, 540, 380);
+        }
       } else if (tab === "region") {
         if (view.regionReady) drawMap(c, fieldRegionMapRect);
         else {
           c.fillStyle = "#c5dce5"; c.font = "28px sans-serif"; c.textAlign = "left";
           c.fillText("広域マップを読み込んでいます。", 40, 260, 920);
         }
-        for (const entry of list.filter(entry => entry.action === "region-east" || entry.action === "castle")) drawButton(entry);
         c.fillStyle = "#c5dce5"; c.font = "24px sans-serif"; c.textAlign = "left";
         for (const [i, text] of ["地図を指して", "トリガーで移動", "灰：建物区画", "緑：駅", "橙：現在地"].entries()) {
-          c.fillText(text, 984, 470 + i * 56, 240);
+          c.fillText(text, 984, 598 + i * 44, 240);
         }
       } else c.drawImage(vrWorkshop.getCanvas(), workshopRect.x, workshopRect.y, workshopRect.w, workshopRect.h);
     }

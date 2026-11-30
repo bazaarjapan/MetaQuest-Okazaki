@@ -1,4 +1,5 @@
 import { castlePosition } from "./castle-site.js";
+import { castleGuideSite } from "./castle-guide.js";
 
 export const viewpoints = {
   overview: {
@@ -35,6 +36,15 @@ export const viewpoints = {
     ground: castlePosition[1],
     question: "天守はどんな場所に建っている？",
     detail: "天守の白壁、瓦屋根、石垣と、周りの地形を見比べよう。",
+  },
+  "castle-guide": {
+    title: "岡崎ガイド",
+    description: "岡崎城のそばで案内役に会う",
+    position: [castleGuideSite.x + .20, castleGuideSite.ground + 1.68, castleGuideSite.z - 3.85],
+    target: [castleGuideSite.x, castleGuideSite.ground + 1.16, castleGuideSite.z],
+    ground: castleGuideSite.ground,
+    question: "岡崎城の見どころ",
+    detail: "近づくと「話す」ボタンが出ます。",
   },
 };
 export function deadzone(value, threshold = 0.18) {

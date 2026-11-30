@@ -1,6 +1,8 @@
 import { createAvatarLabel } from "./avatar-label.js";
 import { createStationLandmark } from "./station-landmark.js";
 import { createCastleLandmark } from "./castle-landmark.js";
+import { createCastleGuide } from "./castle-guide.js";
+import { castleGuideCopy } from "./castle-guide-copy.js";
 import { matchesCastleTile } from "./castle-site.js";
 import { createStationDistrict, stationDistrictHalfWidth } from "./station-district.js";
 import {createCitySurfaceMap,applyCityGroundMaterial} from './city-surface-map.js';
@@ -307,6 +309,33 @@ renderer.domElement.addEventListener("pointerdown", () => {
 });
 const terrainOnlySample=createTerrainSampler(()=>[terrainMesh,...regionStreamer.getGroundMeshes()],
   {getIndex:mesh=>mesh===terrainMesh?placementEnvironment?.terrain:null});
+const castleGuide = createCastleGuide(THREE, { scene, heightAt: terrainOnlySample });
+const guideTalk = $("#castle-guide-talk"), guideDialog = $("#castle-guide-dialog");
+let vrGuideOpen = false;
+$("#castle-guide-title").textContent = castleGuideCopy.title;
+$("#castle-guide-greeting").textContent = castleGuideCopy.greeting;
+for (const fact of castleGuideCopy.facts) {
+  const term = document.createElement("dt"), description = document.createElement("dd");
+  term.textContent = fact.title;
+  description.textContent = fact.text;
+  $("#castle-guide-facts").append(term, description);
+}
+guideTalk.onclick = () => {
+  if (!activityAllowed || state.xr || xrEntering || guideTalk.hidden ||
+      document.querySelector("dialog[open]") || !castleGuide.getState().nearby) return;
+  setFree(false);
+  document.exitPointerLock?.();
+  guideDialog.showModal();
+};
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.repeat || guideTalk.hidden ||
+      document.pointerLockElement !== renderer.domElement) return;
+  event.preventDefault();
+  guideTalk.click();
+});
+guideDialog.addEventListener("close", () => {
+  if (!guideTalk.hidden && !state.xr) guideTalk.focus({ preventScroll: true });
+});
 creative = createCreativeControls(THREE, { camera, rig, domElement: renderer.domElement,
   getControls: () => controls, avatar: ownAvatar, groundHeight: (x,z)=>sampleGroundFootprint(terrainOnlySample,x,z),
   cameraGroundHeight:terrainOnlySample,
@@ -929,7 +958,9 @@ function updateLabels(id) {
 }
 function goTo(id, { preset = true } = {}) {
   if (!viewpoints[id]) return;
-  if (id === "castle" && !regionManifest) return false;
+  const visitsCastle = id === "castle" || id === "castle-guide";
+  if (visitsCastle && !regionManifest) return false;
+  vrGuideOpen = false;
   vrFieldPanel?.selectTab("observe");
   resetFlight(flight);
   touchControls.releaseAll();
@@ -942,11 +973,12 @@ function goTo(id, { preset = true } = {}) {
     const target = new THREE.Vector3(...v.target);
     teleport(position, target);
   } else {
-    setDesktopView(new THREE.Vector3(...v.position), new THREE.Vector3(...v.target), { preset });
+    setDesktopView(new THREE.Vector3(...v.position), new THREE.Vector3(...v.target),
+      { preset, firstPerson: id === "castle-guide" });
   }
   ground = v.ground ?? 16.5;
   updateLabels(id);
-  if (id === "castle") regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
+  if (visitsCastle) regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
   if (panel) drawPanel();
 }
 function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), maxPolarAngle = Math.PI * 0.485, firstPerson = false, preset = false } = {}) {
@@ -1018,8 +1050,8 @@ function setFree(value, { preserveView = false, preserveXRStartup = false } = {}
   if (state.xr && vrWorkshop?.getState().picking) value = false;
   if (xrEntering && !state.xr) value = false;
   if (value || !preserveXRStartup) cancelXRFlightStart(xrFlightStart);
-  if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" && state.current !== "region" &&
-    state.current !== "castle" && !hasVRResume && !restoredWorld) goTo("east");
+  if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" &&
+      !["region", "castle", "castle-guide"].includes(state.current) && !hasVRResume && !restoredWorld) goTo("east");
   keys.clear();
   creative?.clearInput({ release: !value });
   resetFlight(flight);
@@ -1154,7 +1186,8 @@ $("#enter-vr").onclick = async () => {
     xrEntering = true;
     $("#control-mode").disabled = true;
     setFree(false);
-    pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume, restoredWorld || state.current === "castle",
+    pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume,
+      restoredWorld || state.current === "castle" || state.current === "castle-guide",
       () => creative.captureForXR(), () => captureView(camera));
     $("#enter-vr").disabled = true;
     const session = await navigator.xr.requestSession("immersive-vr", {
@@ -1254,6 +1287,7 @@ const controllerHud = createControllerHud(THREE, camera, viewport, { spatial: fa
 const regionMapRect = fieldRegionMapRect;
 vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   getViewState: () => ({ free: state.free, regionReady: Boolean(regionManifest),
+    guideNear: activityAllowed && castleGuide.getState().nearby, guideOpen: vrGuideOpen,
     location: locationHud.getState().text,
     horizontalSpeed: flight.horizontalSpeed, verticalSpeed: flight.verticalSpeed }),
   drawMap: (context, rect) => {
@@ -1262,6 +1296,16 @@ vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   onAction: (action, { x, y, rect }) => {
     if (action === "return") return returnTo2D();
     if (action === "free") { setFree(!state.free); return; }
+    if (action === "castle-guide-talk") {
+      if (!activityAllowed || !castleGuide.getState().nearby) return false;
+      setFree(false);
+      vrGuideOpen = true;
+      return true;
+    }
+    if (action === "castle-guide-close") {
+      vrGuideOpen = false;
+      return true;
+    }
     if (action === "map" && regionManifest) {
       const point = mapToWorld((x - rect.x) / rect.w, (y - rect.y) / rect.h, regionManifest.bounds);
       visitRegionPoint(point.x, point.z); return;
@@ -1514,6 +1558,18 @@ renderer.setAnimationLoop((time, frame) => {
     const observer = userPosition();
     regionStreamer.update(locateStreamTarget ?? observer, quality.id, time);
     castleLandmark.update(observer, castleSiteReady, time);
+    castleGuide.update(observer, time, Boolean(regionManifest));
+    const guideNear = activityAllowed && castleGuide.getState().nearby;
+    if (!state.xr || !guideNear) vrGuideOpen = false;
+    const canTalk = guideNear && !state.xr && !xrEntering &&
+      !adaptiveUi.getState().open && !workshop.isPicking() &&
+      !document.querySelector("dialog[open]:not(#castle-guide-dialog)");
+    if (guideTalk.hidden === canTalk) guideTalk.hidden = !canTalk;
+    if (canTalk) {
+      const label = document.pointerLockElement === renderer.domElement ?
+        "Enterで岡崎ガイドと話す" : "岡崎ガイドと話す";
+      if (guideTalk.textContent !== label) guideTalk.textContent = label;
+    }
     stationDistrict.update({station: stationPosition, position: observer,
       camera: state.xr ? renderer.xr.getCamera() : camera, enabled: fieldStyle === "game", quality: quality.id,
       xr: state.xr, time, buildingRevision: regionStreamer.getBuildingRevision()});
@@ -1640,6 +1696,7 @@ window.__okazaki = {
     ...state,
     stationLandmark: stationLandmark.getState(),
     castleLandmark: castleLandmark.getState(),
+    castleGuide: castleGuide.getState(),
     stationDistrict: stationDistrict.getState(),
     device: { questBrowser },
     school: schoolClient.getState(),

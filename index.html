@@ -114,6 +114,9 @@
             <span><strong>岡崎城</strong><small>復興天守と石垣を見学</small></span>
             <span class="view-icon">↗</span>
           </button>
+          <button data-view="castle-guide" data-region-view class="view" disabled>
+            <span><strong>岡崎ガイド</strong><small>城の案内役に会う</small></span>
+          </button>
         </nav>
         <section class="question">
           <small>観察のヒント</small>
@@ -211,6 +214,17 @@
         >・<a href="https://github.com/gsi-cyberjapan/optimal_bvmap" target="_blank" rel="noopener">国土地理院最適化ベクトルタイル（加工）</a>　広域標高はライブ取得</span
       ><span>1.10.22 · 生徒はIDログイン · 先生はGoogle · 共通ワールド</span>
     </footer>
+    <button id="castle-guide-talk" type="button" aria-haspopup="dialog" hidden>岡崎ガイドと話す</button>
+    <dialog id="castle-guide-dialog" aria-labelledby="castle-guide-title">
+      <form method="dialog">
+        <header>
+          <h2 id="castle-guide-title"></h2>
+          <button type="submit" autofocus>閉じる</button>
+        </header>
+        <p id="castle-guide-greeting"></p>
+        <dl id="castle-guide-facts"></dl>
+      </form>
+    </dialog>
     <dialog id="workshop-dialog" aria-labelledby="workshop-title">
       <div class="workshop-heading">
       <h2 id="workshop-title">STL作品 · 場所と編集</h2>
