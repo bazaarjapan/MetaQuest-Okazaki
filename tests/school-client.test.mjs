@@ -19,7 +19,7 @@ function harness() {
     send(data) { if (this.readyState !== 1) throw new Error("closed"); this.sent.push(JSON.parse(data)); }
     close(code = 1000, reason = "") {
       if (code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException("Invalid close code", "InvalidAccessError");
-      this.remoteClose(code, reason);
+      this.remoteClose(...(this.closeReply ?? [code, reason]));
     }
     remoteClose(code, reason = "") { this.readyState = 3; this.onclose?.({ code, reason }); }
     open(id = WORLD) { this.readyState = 1; this.onopen?.(); this.message({ type: "state", ...snapshot(id) }); }
@@ -383,6 +383,7 @@ test("missing or malformed live pose epoch closes the socket before accepting a 
   for (const marker of [undefined, "not-a-restore-id", 7]) {
     const h = harness(); await h.authenticate(); await h.client.openWorld(WORLD);
     const ws = h.sockets[0]; ws.readyState = 1; ws.onopen?.();
+    ws.closeReply = [1000, "disconnected"];
     ws.message({ type: "state", ...snapshot(), restoreCommit: marker });
     assert.equal(ws.readyState, 3); assert.equal(h.client.getState().snapshotSeq, 0);
     assert.equal(h.client.sendPose({ position: [1, 2, 3], yaw: 0 }), false);
@@ -497,6 +498,7 @@ test("1000 duplicate-device close never reconnects indefinitely; unexpected clos
 test("a socket with no initial snapshot closes with a browser-valid code and reconnects", async () => {
   const h = harness(); await h.authenticate(); await h.client.openWorld(WORLD);
   const slow = h.sockets[0]; slow.readyState = 1; slow.onopen();
+  slow.closeReply = [1000, "disconnected"];
   const timeout = [...h.timers.values()].find(timer => timer.delay === 12000);
   assert.ok(timeout); timeout.fn();
   assert.equal(slow.readyState, 3);

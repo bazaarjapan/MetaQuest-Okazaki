@@ -280,7 +280,12 @@ export function createSchoolClient(options = {}) {
     try { live = new WebSocketImpl(address.href); } catch { scheduleReconnect(); return; }
     socket = live; state.connection = retry ? "reconnecting" : "connecting";
     const current = () => live === socket && activeRoom();
-    openingTimer = setTimer(() => { if (current() && state.connection !== "connected") live.close(invalidRoomSocket, "state timed out"); }, 12000);
+    let retryRequested = false;
+    function closeForRetry(reason) {
+      retryRequested = true;
+      live.close(invalidRoomSocket, reason);
+    }
+    openingTimer = setTimer(() => { if (current() && state.connection !== "connected") closeForRetry("state timed out"); }, 12000);
     function scheduleReconnect() {
       if (!activeRoom()) return;
       if (retry >= 6) { state.connection = "offline"; state.error = "connection_lost"; emit("connection"); return; }
@@ -305,7 +310,7 @@ export function createSchoolClient(options = {}) {
       if (value.type === "state") {
         if (value.world?.id !== worldId || !Number.isSafeInteger(value.revision) || value.revision < 0 || value.revision < lastFullStateRevision) return;
         if (value.restoreCommit !== null && !(typeof value.restoreCommit === "string" && idPattern.test(value.restoreCommit))) {
-          live.close(invalidRoomSocket, "invalid pose epoch"); return;
+          closeForRetry("invalid pose epoch"); return;
         }
         cancelMovementRecovery();
         applySnapshot(value); state.connection = "connected"; state.error = null; state.movementWarning = null; retry = 0;
@@ -400,6 +405,8 @@ export function createSchoolClient(options = {}) {
       if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
       for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError("connection_lost")); } pending.clear();
       cancelMovementRecovery(); state.participants = []; state.movementWarning = null;
+      // The room may acknowledge a client timeout with a normal close.
+      if (retryRequested && !(code === 1000 && reason === "connected in another tab")) { scheduleReconnect(); return; }
       if (code === 1000) { state.connection = "offline"; state.error = reason === "connected in another tab" ? "connected_elsewhere" : "connection_closed"; emit("connection"); return; }
       if (code === 1008) {
         state.connection = "offline"; state.error = "session_or_membership_expired"; emit("connection");
