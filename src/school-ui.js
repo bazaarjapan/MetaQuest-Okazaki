@@ -1,10 +1,13 @@
 import { parseSchoolInvite, schoolInviteURL } from "./school-client.js";
 import { createGoogleIdentityLoader } from "./google-identity.js";
+import { normalizeStudentLoginId, normalizeStudentPassword, validStudentLoginId, validStudentPassword } from "./student-credentials.js";
 import "./school.css";
 import { describeWorkLocation, exhibitTitle } from "./workshop-presentation.js";
 
 const ERROR_TEXT = {
   invalid_student_login: "IDまたはパスワードが違います。先生から受け取った内容を確認してください。",
+  invalid_student_login_id: "先生から受け取ったIDを入力してください。s01のように、数字は2桁です。",
+  invalid_student_pin_format: "先生から受け取った数字4桁を入力してください。先頭の0も必要です。",
   student_reset_conflict: "ほかの先生がこの生徒のパスワードを更新しました。必要に応じてもう一度発行してください。",
   student_id_required: "Googleログインは登録済みの先生専用です。生徒は先生が発行したID・パスワードを使ってください。",
   name_required: "最初にアバターの名前を入力してください。",
@@ -33,6 +36,9 @@ const ERROR_TEXT = {
   connected_elsewhere: "同じアカウントで別のタブ・端末が参加しました。こちらでは活動を停止しました。",
   connection_lost: "通信が切れました。接続が戻るまで作品の操作はできません。",
   connection_closed: "ワールドとの接続が閉じられました。共同教室の画面から再接続してください。",
+  websocket_unavailable: "このブラウザではワールドに接続できません。学校で使用しているブラウザで開き直してください。",
+  world_unavailable: "ワールドの情報を読み込めませんでした。通信を確認して再接続してください。",
+  session_or_membership_expired: "ワールドへの参加を確認できませんでした。再接続してください。",
   request_timeout: "応答を確認できませんでした。保存状態を確認してから再操作してください。",
   edit_timeout: "配置の応答を確認できません。最新状態を読み直してから確認してください。",
   restore_recovery_pending: "ワールドの復元を安全に確認しています。少し待って再接続してください。",
@@ -86,7 +92,7 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
   const content = element("div", undefined, "school-content");
   const loginTabs = element("div", undefined, "school-login-tabs");
   loginTabs.setAttribute("role", "tablist"); loginTabs.setAttribute("aria-label", "ログイン方法");
-  let loginRole = "student", studentPanel = null, teacherPanel = null;
+  let loginRole = "student", studentPanel = null, teacherPanel = null, studentEntering = false;
   const roleButtons = new Map();
   function selectLoginRole(role, focus = false) {
     if (role !== loginRole) {
@@ -206,32 +212,48 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     if (state.singleClassroom) {
       const form = element("form", undefined, "school-section");
       form.id = "student-login-panel"; form.setAttribute("role", "tabpanel"); form.setAttribute("aria-labelledby", "student-login-tab"); studentPanel = form;
+      form.noValidate = true;
       const id = inputField("ID", { id: "student-login-id", maxLength: 40 }); id.input.autocomplete = "username"; id.input.required = true; id.input.spellcheck = false; id.input.autocapitalize = "none"; id.input.placeholder = "例：s01";
-      const password = inputField("パスワード（数字4桁）", { id: "student-password", type: "password", maxLength: 24 });
+      const password = inputField("パスワード（数字4桁）", { id: "student-password", type: "password", maxLength: 128 });
       password.input.autocomplete = "current-password";
       password.input.inputMode = "numeric";
-      // Accept a legacy issued credential during the deployment / rotation window.
-      password.input.pattern = "[0-9０-９]{4}|[A-Za-z0-9_\\-]{24}";
-      password.input.title = "先頭の0も含めて、先生から受け取った数字4桁を入力してください。";
       password.input.required = true;
-      password.input.setAttribute("aria-describedby", "school-status");
-      password.input.addEventListener("input", () => password.input.setAttribute("aria-invalid", "false"));
+      for (const field of [id.input, password.input]) {
+        field.setAttribute("aria-describedby", "school-status");
+        field.addEventListener("input", () => field.removeAttribute("aria-invalid"));
+      }
       const submit = element("button", "ワールドに入る"); submit.type = "submit"; submit.dataset.schoolAction = "true";
       form.append(id.label, password.label, submit);
-      form.addEventListener("submit", event => { event.preventDefault(); void perform(async () => {
-        const secret = password.input.value.normalize("NFKC"); password.input.value = "";
-        try {
-          await client.loginStudent(id.input.value, secret);
-          if (state.user?.role === "student" && !state.user.namePending && state.world) dialog.close();
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (busy) return;
+        const loginId = normalizeStudentLoginId(id.input.value), secret = normalizeStudentPassword(password.input.value);
+        const invalid = !validStudentLoginId(loginId) ? [id.input, "invalid_student_login_id"] :
+          !validStudentPassword(secret) ? [password.input, "invalid_student_pin_format"] : null;
+        if (invalid) {
+          const [field, code] = invalid;
+          field.setAttribute("aria-invalid", "true"); setStatus(explainSchoolError(code), true); field.focus();
+          return;
         }
-        catch (error) {
-          if (dialog.open && loginRole === "student" && !state.user && error.code === "invalid_student_login") {
-            password.input.setAttribute("aria-invalid", "true");
-            password.input.focus();
+        id.input.value = loginId;
+        password.input.value = "";
+        studentEntering = true;
+        void perform(async () => {
+          setStatus("IDとパスワードを確認しています…");
+          try { await client.loginStudent(loginId, secret); }
+          catch (error) {
+            studentEntering = false;
+            if (dialog.open && loginRole === "student" && !state.user && error.code === "invalid_student_login") {
+              password.input.setAttribute("aria-invalid", "true"); password.input.focus();
+            }
+            if (error.code === "request_timeout") {
+              setStatus("ログインの応答がありません。通信を確認して、もう一度ワールドに入ってください。", true);
+              return;
+            }
+            throw error;
           }
-          throw error;
-        }
-      }); });
+        });
+      });
       content.append(form);
     }
     const section = element("section", undefined, "school-section");
@@ -275,7 +297,11 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
   function renderEntry() {
     if (state.user.namePending) return;
     if (state.singleClassroom) {
-      if (!state.user.namePending && state.connection !== "connected") content.append(command("ワールドに接続", () => perform(() => client.enterClassroom()), "school-classroom-enter"));
+      content.append(command("ワールドに接続", () => perform(async () => {
+        studentEntering = state.user?.role === "student";
+        setStatus("ワールドへの接続を準備しています…");
+        await client.enterClassroom();
+      }), "school-classroom-enter"));
       if (state.user.role === "teacher") renderStudents();
       return;
     }
@@ -433,7 +459,12 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     const saveMessage = state.connection!=='connected'?'接続確認中：保存の完了を確認できません。':state.pendingSaves?'自動保存中…このままお待ちください。':state.saveError?'保存を確認できませんでした。作品の状態を確認して、もう一度操作してください。':'自動保存 ON · 作品の配置や変更を確定すると、教室に保存されます。';
     if (autosave.textContent !== saveMessage) autosave.textContent = saveMessage;
     autosave.classList.toggle('is-error',Boolean(state.saveError)||state.connection!=='connected');
-    if (state.singleClassroom) { const entry = dialog.querySelector("#school-classroom-enter"); if (entry) entry.hidden = state.connection === "connected"; }
+    const entry = dialog.querySelector("#school-classroom-enter");
+    if (entry) {
+      entry.hidden = state.connection === "connected";
+      entry.dataset.unavailable = String(["loading", "connecting"].includes(state.connection));
+      entry.textContent = state.world || state.error ? "ワールドに再接続" : "ワールドに接続";
+    }
     const description = state.connection === "connected" ? "接続中：共同活動できます" : state.connection === "reconnecting" ? "再接続中：作品操作は一時停止" : state.world ? "接続待ち・停止中：作品操作はできません" : "教室を選んでください";
     if (roomConnection) roomConnection.textContent = description;
     if (participantLabel) participantLabel.textContent = `参加者 ${state.participants.length}人（生徒最大30人） · 作品 ${state.objects.length}点`;
@@ -446,6 +477,7 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
   }
   function render(next, event) {
     const movementChanged = state.movementWarning !== next.movementWarning;
+    if (state.user && state.user.id !== next.user?.id) studentEntering = false;
     state = next;
     if (event === "pose") {
       if (movementChanged) updateMovementStatus();
@@ -457,7 +489,7 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     loginTabs.hidden = Boolean(state.user) || !state.singleClassroom;
     if (credentialsOwner !== state.user?.id) { issuedCredentials = []; credentialsOwner = state.user?.id; }
     updateMovementStatus();
-    const key = JSON.stringify({ configured: state.configured, user: state.user, world: state.world, worlds: state.worlds, snapshots: state.snapshots });
+    const key = JSON.stringify({ configured: state.configured, singleClassroom: state.singleClassroom, user: state.user, world: state.world, worlds: state.worlds, snapshots: state.snapshots });
     if (key !== renderKey) {
       renderKey = key; googleGeneration++; preparingGoogle = 0; googleHost = participantLabel = roomConnection = null;
       content.replaceChildren();loadRoster=async()=>{};
@@ -468,7 +500,18 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     }
     updateConnection();
     updateRoster();
-    if (state.error) setStatus(explainSchoolError(state.error), true);
+    if (state.error) setStatus(state.error === "request_timeout" && studentEntering && state.user
+      ? "ログイン済みです。ワールドの応答がありません。通信を確認して再接続してください。"
+      : explainSchoolError(state.error), true);
+    else if (studentEntering && state.user?.role === "student" && !state.user.namePending) {
+      if (state.connection === "connected") {
+        studentEntering = false;
+        setStatus("");
+        if (dialog.open) dialog.close();
+      } else setStatus(state.connection === "reconnecting"
+        ? "ログイン済みです。ワールドに再接続しています…"
+        : "ログインしました。ワールドに接続しています…");
+    }
     else if (event === "auth" || event === "state") {
       if (state.user) setStatus("");
       else if (!state.singleClassroom) setStatus("Googleアカウントでログインしてください。");
@@ -494,6 +537,7 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
   quickLogout?.addEventListener("click", clickLogout);
   const unsubscribe = client.subscribe(render);
   dialog.addEventListener("close", () => {
+    studentEntering = false;
     googleGeneration++; preparingGoogle = 0;
     // A rendered GIS button is bound to the old callback/challenge generation.
     // Remove it on close rather than leaving a visible button that silently

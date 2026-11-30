@@ -108,7 +108,8 @@ test("concurrent failed attempts lock only one credential across IPs; a correct 
   const {db,teacher}=await fixture(t); const [issued,other]=await issueStudents(db,teacher,{count:2},now,pepper);
   for(let i=0;i<7;i++) assert.equal((await authenticateStudent(db,issued,now,"school",pepper)).user.id,issued.id);
   const wrong={...issued,password:issued.password==="0001"?"0002":"0001"};
-  const attempts=await Promise.allSettled(Array.from({length:9},(_,i)=>authenticateStudent(db,wrong,now+10,"address-"+i,pepper)));
+  const attempts=await Promise.allSettled(Array.from({length:9},(_,i)=>authenticateStudent(db,
+    { ...wrong, loginId: i % 2 ? "　Ｓ０１　" : wrong.loginId },now+10,"address-"+i,pepper)));
   assert.equal(attempts.filter(a=>a.reason?.code==="invalid_student_login").length,5);
   assert.equal(attempts.filter(a=>a.reason?.code==="login_rate_limit").length,4);
   await rejects(()=>authenticateStudent(db,issued,now+909,"another-address",pepper),"login_rate_limit");
@@ -165,6 +166,44 @@ test("real API enforces Origin, challenge and CSRF before login; credentials ros
   const enter=await worker.fetch(new Request(`${origin}/api/classroom/enter`,{method:"POST",headers:{Origin:origin,Cookie:sessionCookie,"X-CSRF-Token":user.csrf}}),env);assert.equal(enter.status,200);
   assert.equal((await worker.fetch(new Request(`${origin}/api/config`),env).then(r=>r.json())).singleClassroom,true);
 });
+
+test("student API normalizes pasted IDs and PINs while preserving leading zeroes and legacy password case", async t => {
+  const { db, teacher, env, sql } = await fixture(t);
+  const random = crypto.getRandomValues.bind(crypto);
+  t.mock.method(crypto, "getRandomValues", bytes => bytes instanceof Uint16Array ? bytes.fill(123) : random(bytes));
+  const [issued] = await issueStudents(db, teacher, { count: 1 }, now, pepper);
+  assert.equal(issued.password, "0123");
+
+  async function login(loginId, password) {
+    const challenge = await worker.fetch(new Request(`${origin}/api/session`), env);
+    const { csrf } = await challenge.json();
+    const cookie = challenge.headers.get("Set-Cookie").split(";")[0];
+    return worker.fetch(new Request(`${origin}/api/auth/student`, {
+      method: "POST", headers: { Origin: origin, Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ loginId, password, csrf }),
+    }), env);
+  }
+
+  const shortPin = await login("s01", "123");
+  assert.equal(shortPin.status, 401);
+  assert.deepEqual(await shortPin.json(), { error: "invalid_student_login" });
+  const paddedId = await login(" ".repeat(40) + "s01", "0123");
+  assert.equal(paddedId.status, 401);
+  const paddedPassword = await login("s01", " ".repeat(128) + "0123");
+  assert.equal(paddedPassword.status, 401);
+  const numbered = await login("　Ｓ０１ \t", "　０１２３ \n");
+  assert.equal(numbered.status, 200);
+  assert.equal((await numbered.json()).user.id, issued.id);
+
+  const legacyPassword = "AbCdEfGhIj0123456789_-Zz", salt = randomToken();
+  sql.prepare("UPDATE school_student_credentials SET login_id=?,salt=?,password_hash=? WHERE user_id=?")
+    .run("s-abcdefghij", salt, await sha256(`${salt}:${legacyPassword}`), issued.id);
+  assert.equal((await login("s-abcdefghij", legacyPassword.toLowerCase())).status, 401);
+  const legacy = await login("　Ｓ-ＡＢＣＤＥＦＧＨＩＪ　", ` ${legacyPassword}\t`);
+  assert.equal(legacy.status, 200);
+  assert.equal((await legacy.json()).user.id, issued.id);
+});
+
 test("shared room prevents duplicate slot placement and permits teacher return without editing ownership",async()=>{
   const object={id:crypto.randomUUID(),assetId:crypto.randomUUID(),ownerId:"student"};
   const room={state:{objects:[object],revision:0}};
