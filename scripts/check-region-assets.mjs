@@ -234,17 +234,21 @@ const { higashiTownAsset } = await import("../src/higashi-town-asset.js");
 const { higashiBudget, higashiTownBudget } = await import("../src/higashi-landmark.js");
 const { okashoAsset } = await import("../src/okasho-asset.js");
 const { okashoBudget } = await import("../src/okasho-landmark.js");
+const { okazakiParkAsset } = await import("../src/okazaki-park-asset.js");
+const { okazakiParkBudget } = await import("../src/okazaki-park-landmark.js");
 assert.equal(higashiAsset.file, "higashi-okazaki.glb");
 assert.equal(higashiTownAsset.file, "higashi-town.glb");
 assert.equal(okashoAsset.file, "okasho.glb");
+assert.equal(okazakiParkAsset.file, "okazaki-park.glb");
 const higashi = await auditVertexLandmark(higashiAsset, higashiBudget);
 const higashiTown = await auditVertexLandmark(higashiTownAsset, higashiTownBudget);
 const okasho = await auditVertexLandmark(okashoAsset, okashoBudget);
+const okazakiPark = await auditVertexLandmark(okazakiParkAsset, okazakiParkBudget);
 for (const cell of district.tiles) {
   assert.match(cell.file, /^r[0-7]-c[0-7]\.glb$/);
   authoredModels.set("station/district/" + cell.file, cell.sha256);
 }
-assert.equal(authoredModels.size, 70, "JR station, Higashi-Okazaki, the streetscape, castle, Okazaki Commercial High School, street kit, and 64 distinct district cells");
+assert.equal(authoredModels.size, 71, "Seven authored regional/station models and 64 district cells");
 let publicFiles = 0;
 async function auditPublic(directory, prefix = "") {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -285,6 +289,7 @@ console.log(JSON.stringify({
   higashi,
   higashiTown,
   okasho,
+  okazakiPark,
   publicFiles,
   auditedPublicRoot: fileURLToPath(publicRoot),
 }));

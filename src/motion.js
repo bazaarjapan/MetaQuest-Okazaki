@@ -94,6 +94,17 @@ export const viewpoints = {
     question: "岡崎商業高校の校舎",
     detail: "正門から見える校舎の窓や、運動場との位置関係を見てみましょう。",
   },
+  "okazaki-park": {
+    title: "岡崎城公園",
+    description: "大手門・龍城堀の神橋・五万石ふじ",
+    position: [367, 26.2, -3521],
+    target: [339.89, 24.4, -3526.77],
+    vrPosition: [361, 22.82, -3526],
+    ground: 21.15,
+    region: true,
+    question: "岡崎城公園の大手門",
+    detail: "御影石の大手門を見学し、天守の南側にある赤い神橋や藤棚へ向かってみましょう。",
+  },
 };
 export function deadzone(value, threshold = 0.18) {
   const axis = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
