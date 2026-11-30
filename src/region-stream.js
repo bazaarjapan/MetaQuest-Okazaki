@@ -7,6 +7,7 @@ import { applyCityGroundMaterial } from './city-surface-map.js';
 import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 import { prepareHigashiPlaceholder } from "./higashi-survey.js";
 import { prepareOkashoPlaceholder } from "./okasho-survey.js";
+import { prepareParkPlaceholder } from "./okazaki-park-survey.js";
 import { keepSurveyProxyRaycast, setSurveyPlaceholderHidden } from "./region-survey.js";
 import { blendHigashiTerrain, refineHigashiTerrain } from "./higashi-terrain.js";
 import { alignHigashiBuildings, higashiFootingPositions } from "./higashi-building-ground.js";
@@ -16,6 +17,11 @@ const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
 const RETRY_DELAY_MS = 5000;
 const PLAN_INTERVAL_MS = 500;
 const MAX_CONCURRENT = 3;
+const surveyPreparers = [
+  ["higashi", prepareHigashiPlaceholder],
+  ["okasho", prepareOkashoPlaceholder],
+  ["park", prepareParkPlaceholder],
+];
 
 function abortError() {
   return Object.assign(new Error("Region request cancelled"), { name: "AbortError" });
@@ -101,7 +107,7 @@ export function createRegionStreamer(THREE, parentGroup, {
   let requested = 0;
   let coreLoop = null;
   let castleReplacementVisible = false;
-  const surveyVisible = { higashi: false, okasho: false };
+  const surveyVisible = { higashi: false, okasho: false, park: false };
   const resident = new Map();
   const loading = new Map();
   const negativeCache = new Map();
@@ -287,9 +293,11 @@ export function createRegionStreamer(THREE, parentGroup, {
       if (!live(task)) return;
       const castlePlaceholder = tile.type === "building" && prepareCastlePlaceholder(geometry, tile);
       if (castlePlaceholder && castleReplacementVisible) setCastlePlaceholderHidden(geometry, true);
-      const higashi = prepareHigashiPlaceholder(geometry, tile);
-      const surveyPlaceholder = higashi || prepareOkashoPlaceholder(geometry, tile);
-      const survey = surveyPlaceholder ? (higashi ? "higashi" : "okasho") : null;
+      let survey = null, surveyPlaceholder = 0;
+      for (const [key, prepare] of surveyPreparers) {
+        surveyPlaceholder = prepare(geometry, tile);
+        if (surveyPlaceholder) { survey = key; break; }
+      }
       if (surveyVisible[survey]) setSurveyPlaceholderHidden(geometry, surveyPlaceholder, true);
       let heightStats = null, refinedTerrain = null;
       if (tile.type === "terrain" && tile.heightMode === "live-gsi-dem") {
@@ -480,13 +488,14 @@ export function createRegionStreamer(THREE, parentGroup, {
   }
 
   function getState() {
-    const masked = { higashi: 0, okasho: 0 };
+    const masked = { higashi: 0, okasho: 0, park: 0 };
     for (const { survey, surveyPlaceholder } of resident.values()) {
       if (surveyVisible[survey]) masked[survey] += surveyPlaceholder / 3;
     }
     return {
       resident: resident.size, loading: loading.size, errors,
-      higashiMaskedTriangles: masked.higashi, okashoMaskedTriangles: masked.okasho, ...totals(),
+      higashiMaskedTriangles: masked.higashi, okashoMaskedTriangles: masked.okasho,
+      parkMaskedTriangles: masked.park, ...totals(),
       requested, totalAvailable: tiles.size, loadedIds: [...resident.keys()],
       loadingIds: [...loading.keys()], wantedIds: [...wanted], lastError, qualityId,
       bounds: bounds ? [...bounds] : null,
@@ -535,6 +544,7 @@ export function createRegionStreamer(THREE, parentGroup, {
   return { setManifest, setCoreTerrain, update, getState, setCastleReplacement,
     setHigashiReplacement: visible => setSurveyReplacement("higashi", visible),
     setOkashoReplacement: visible => setSurveyReplacement("okasho", visible),
+    setParkReplacement: visible => setSurveyReplacement("park", visible),
     hasBuilding: id => resident.get(id)?.type === "building",
     getBuildingRevision: () => buildingRevision,
     getGroundMeshes: () => [...resident.values()].filter((entry) => entry.type === "terrain").map((entry) => entry.mesh),

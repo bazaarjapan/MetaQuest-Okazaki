@@ -11,7 +11,7 @@ import {
   updateFlight,
 } from "../src/motion.js";
 test("teaching viewpoints include JR Okazaki station and Okazaki Castle", () => {
-  assert.deepEqual(Object.keys(viewpoints), ["overview", "east", "west", "castle", "castle-guide", "higashi", "higashi-river", "higashi-street", "okasho"]);
+  assert.deepEqual(Object.keys(viewpoints), ["overview", "east", "west", "castle", "castle-guide", "higashi", "higashi-river", "higashi-street", "okasho", "okazaki-park"]);
   for (const v of Object.values(viewpoints)) {
     assert.equal(v.position.length, 3);
     assert.ok(v.position.every(Number.isFinite));

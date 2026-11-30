@@ -133,9 +133,9 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
       { action: "map", ...fieldRegionMapRect, enabled: Boolean(view.regionReady && !exiting) },
       ...[["region-east", "駅へ戻る"], ["castle", "岡崎城"], ["castle-guide", "岡崎ガイド"],
         ["higashi", "東岡崎駅"], ["higashi-river", "乙川テラス"], ["higashi-street", "駅前通り"],
-        ["okasho", "岡崎商業高校"]]
+        ["okasho", "岡崎商業高校"], ["okazaki-park", "岡崎城公園"]]
         .map(([action, label], i) => ({
-          action, label, x: 984, y: 196 + i * 89, w: 232, h: 78,
+          action, label, x: 984, y: 196 + i * 79, w: 232, h: 70,
           enabled: !exiting && (action === "region-east" || Boolean(view.regionReady)),
         })));
     if (tab === "workshop") {
