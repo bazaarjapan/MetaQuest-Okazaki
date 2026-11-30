@@ -34,7 +34,7 @@
 #avatar-status[data-error=true] { color: #a32832; }
 #avatar-save { background: #176457; border-color: #176457; color: #fff; white-space: nowrap; min-height: 42px; }
 #avatar-save:hover:not(:disabled) { background: #0d5145; }
-@media (min-width: 601px) and (min-height: 560px) {
+@media (min-width: 601px) and (min-height: 620px) {
   .avatar-identity { position: sticky; top: 0; }
 }
 @media (max-width: 740px) {
