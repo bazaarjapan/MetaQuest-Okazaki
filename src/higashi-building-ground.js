@@ -72,3 +72,47 @@ export function alignHigashiBuildings(geometry, tile) {
   geometry.computeBoundingSphere();
   return adjusted;
 }
+
+// Footprint of b-1--6 faces 6672–6683, sampled on the refined GSI terrain.
+// The uphill side already touches the slope. Only the exposed base needs a
+// retaining face, keeping the original floor and windows at their elevation.
+const hillsideFootprint = [
+  [832.8519, -2743.5986, 47.8121],
+  [834.3279, -2743.4787, 47.3129],
+  [835.8038, -2743.3587, 46.8136],
+  [837.2798, -2743.2387, 46.3144],
+  [838.7558, -2743.1188, 45.8025],
+  [840.2318, -2742.9988, 45.2773],
+  [840.1158, -2741.5667, 45.9833],
+  [839.9998, -2740.1347, 46.566],
+  [839.8838, -2738.7027, 46.9896],
+  [839.7678, -2737.2707, 47.4132],
+  [839.6519, -2735.8386, 47.8368],
+  [838.1719, -2735.9586, 48.4578],
+  [836.6918, -2736.0787, 48.8221],
+  [835.2118, -2736.1987, 49.161],
+  [833.7318, -2736.3187, 49.4998],
+  [832.2518, -2736.4387, 50.0259],
+  [832.3718, -2737.8707, 49.7932],
+  [832.4918, -2739.3027, 49.5606],
+  [832.6119, -2740.7347, 49.328],
+  [832.7319, -2742.1667, 48.5732],
+];
+
+export function higashiFootingPositions(tile) {
+  const origin = [762.7918395996094, 42.39422130584717, -2751.138671875];
+  if (tile.id !== "b-1--6" || tile.type !== "building" || tile.format !== "region-building-v1" ||
+      tile.indices !== 53514 || tile.scale !== 0.02 || origin.some((value, axis) => value !== tile.origin?.[axis]) ||
+      tile.sha256 !== "63ebf7f1e231f107cd76029a7503325747f3f9a58ed5e3619f2d511dc9105726") return null;
+  const top = 49.22;
+  const positions = [];
+  for (let i = 0; i < hillsideFootprint.length; i++) {
+    const a = hillsideFootprint[i], b = hillsideFootprint[(i + 1) % hillsideFootprint.length];
+    const aBottom = Math.min(top, a[2] - 0.12), bBottom = Math.min(top, b[2] - 0.12);
+    const upperA = [a[0], top, a[1]], upperB = [b[0], top, b[1]];
+    const lowerA = [a[0], aBottom, a[1]], lowerB = [b[0], bBottom, b[1]];
+    if (bBottom < top) positions.push(...upperA, ...upperB, ...lowerB);
+    if (aBottom < top) positions.push(...upperA, ...lowerB, ...lowerA);
+  }
+  return Float32Array.from(positions);
+}
