@@ -316,7 +316,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       }
       const seamData=tile.type==='terrain'&&coreLoop?coreSeamWall(geometry.attributes.position.array,geometry.attributes.uv.array,geometry.index.array,coreLoop):null;
       const seamTriangles=(seamData?.positions.length??0)/9;
-      const footingPositions = higashiFootingPositions(tile);
+      const footingPositions = tile.footingPositions;
       if (tile.type === "terrain" && tile.texture) {
         map = await loadTexture(terrainTexture(tile).url, task.controller.signal);
         if (!live(task)) return;
@@ -436,7 +436,7 @@ export function createRegionStreamer(THREE, parentGroup, {
         continue;
       }
       tiles.set(tile.id, { ...tile, bounds: [...tile.bounds],
-        ...(tile.origin ? { origin: [...tile.origin] } : {}) });
+        ...(tile.origin ? { origin: [...tile.origin] } : {}), footingPositions: higashiFootingPositions(tile) });
     }
   }
 
@@ -449,7 +449,9 @@ export function createRegionStreamer(THREE, parentGroup, {
     lastPlanTime = now;
     const point = coordinates(position);
     const all = [...tiles.values()];
-    const buildings = planRegionTiles(all.filter((tile) => tile.type === "building"), point, qualityId);
+    const buildingTiles = all.filter(tile => tile.type === "building").map(tile => tile.footingPositions
+      ? { ...tile, triangles: tile.triangles + tile.footingPositions.length / 9 } : tile);
+    const buildings = planRegionTiles(buildingTiles, point, qualityId);
     const nearbyTerrain = planRegionTiles(all.filter((tile) => tile.type === "terrain"), point, qualityId);
     const terrain = [];
     let textureBudget = 0;
@@ -536,5 +538,6 @@ export function createRegionStreamer(THREE, parentGroup, {
     hasBuilding: id => resident.get(id)?.type === "building",
     getBuildingRevision: () => buildingRevision,
     getGroundMeshes: () => [...resident.values()].filter((entry) => entry.type === "terrain").map((entry) => entry.mesh),
+    getCameraMeshes: () => [...resident.values()].flatMap(entry => entry.footing ? [entry.mesh, entry.footing] : [entry.mesh]),
     getMeshes: () => [...resident.values()].map((entry) => entry.mesh), dispose };
 }

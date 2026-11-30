@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import * as THREE from "three";
 import { alignHigashiBuildings, higashiFootingPositions } from "../src/higashi-building-ground.js";
+import { createRegionStreamer } from "../src/region-stream.js";
+import { regionProfiles } from "../src/region-plan.js";
 
 const region = new URL("../public/region/", import.meta.url);
 const { tiles } = JSON.parse(await readFile(new URL("buildings.json", region), "utf8"));
@@ -66,4 +68,39 @@ test("the west hillside footing closes the opening below the intact building", (
   assert.ok(hit && Math.abs(hit.point.z - (-2743.343)) < .05);
   assert.equal(higashiFootingPositions({ ...tile, origin: [0, 0, 0] }), null);
   geometry.dispose(); material.dispose();
+});
+
+test("the streamer includes the west footing in camera rays and plans for its GPU triangles", async () => {
+  const tile = tiles.find(item => item.id === "b-1--6");
+  const source = Uint8Array.from(await readFile(new URL(tile.file, region))).buffer;
+  const group = new THREE.Group();
+  const streamer = createRegionStreamer(THREE, group, {
+    fetchImpl: async url => {
+      if (new URL(url, "https://fixture.test").pathname === "/region/" + tile.file)
+        return { ok: true, arrayBuffer: async () => source };
+      return { ok: false, status: 404 };
+    },
+  });
+  const footingTriangles = higashiFootingPositions(tile).length / 9;
+  try {
+    streamer.setManifest({ tiles });
+    streamer.update([-300, 40, -2600], "balanced");
+    const planned = streamer.getState().wantedIds;
+    assert.ok(planned.includes(tile.id));
+    const total = tiles.filter(item => planned.includes(item.id)).reduce((sum, item) => sum + item.triangles, footingTriangles);
+    assert.ok(total <= regionProfiles.balanced.maxTriangles);
+
+    streamer.setManifest({ tiles: [tile] });
+    streamer.update([830, 48, -2744], "balanced");
+    const deadline = Date.now() + 3000;
+    while (streamer.getState().resident === 0 && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 2));
+    group.updateMatrixWorld(true);
+    const ray = new THREE.Raycaster(new THREE.Vector3(836, 48.3, -2748), new THREE.Vector3(0, 0, 1), 0, 5);
+    assert.equal(ray.intersectObjects(streamer.getMeshes(), false).length, 0);
+    assert.equal(ray.intersectObjects(streamer.getCameraMeshes(), false)[0]?.object.name, "higashi-hillside-building-footing");
+    assert.equal(streamer.getState().triangles, tile.triangles + footingTriangles);
+  } finally {
+    streamer.dispose();
+  }
 });

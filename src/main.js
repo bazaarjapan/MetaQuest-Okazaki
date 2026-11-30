@@ -353,7 +353,7 @@ guideDialog.addEventListener("close", () => {
 creative = createCreativeControls(THREE, { camera, rig, domElement: renderer.domElement,
   getControls: () => controls, avatar: ownAvatar, groundHeight: (x,z)=>sampleGroundFootprint(terrainOnlySample,x,z),
   cameraGroundHeight:terrainOnlySample,
-  cameraObstacles: () => [...city.children, ...regionStreamer.getMeshes()],
+  cameraObstacles: () => [...city.children, ...regionStreamer.getCameraMeshes()],
   onChange: () => syncAvatarViewButtons(),
   onFlightClick: (event) => { void hotbar.place(event); },
   getPointerContext: (event) => hotbar.pointerContext(event),
