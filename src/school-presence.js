@@ -3,6 +3,7 @@ import { createBlockAvatar } from "./block-avatar.js";
 import { creativeConfig } from "./creative-controls.js";
 import { poseSendIntervalMs } from "./school-client.js";
 import { validAvatarMotion } from "./avatar-motion.js";
+import { avatarPunchDistanceSquared } from "./avatar-punch.js";
 
 export const presenceLimits = Object.freeze({ remoteParticipants: 33, labelWidth: 256,
   labelHeight: 64, labelCharacters: 20, teleportDistance: 25, smoothing: 12,
@@ -66,6 +67,7 @@ export function createSchoolPresence(THREE, { scene, client,
   scene.add(group);
   const actors = new Map();
   const pickHits = [];
+  const targetEye = new THREE.Vector3();
   let context = null, restoreCommit = null, disposed = false, time = 0, motionGraceSeconds = 0;
 
   function remove(id) {
@@ -76,9 +78,9 @@ export function createSchoolPresence(THREE, { scene, client,
 
   function clear() { for (const id of [...actors.keys()]) remove(id); }
   function clearPunches() { for (const actor of actors.values()) actor.avatar.clearPunches(); }
-  function pickAvatar(raycaster) {
-    if (disposed || !group.visible) return null;
-    let id = null, distance = Infinity;
+  function pickAvatar(raycaster, attacker) {
+    if (disposed || !group.visible || !Array.isArray(attacker?.position) || !Number.isFinite(attacker.yaw)) return null;
+    let nearest = null, distance = Infinity;
     for (const actor of actors.values()) {
       const avatar = actor.avatar.group;
       if (!avatar.visible) continue;
@@ -88,10 +90,15 @@ export function createSchoolPresence(THREE, { scene, client,
       if (!body?.isInstancedMesh || !body.visible) continue;
       body.updateWorldMatrix(true, false);
       const hit = raycaster.intersectObject(body, false, pickHits)[0];
-      if (hit && hit.distance < distance) { id = actor.id; distance = hit.distance; }
+      if (hit && hit.distance < distance) { nearest = actor; distance = hit.distance; }
       pickHits.length = 0;
     }
-    return id === null ? null : { id, distance };
+    if (!nearest) return null;
+    // Only the visible frontmost avatar can own this click. A closer-to-the-
+    // player avatar behind an unreachable subject must not get the hit.
+    targetEye.setFromMatrixPosition(nearest.avatar.group.matrixWorld);
+    const target = { position: [targetEye.x, targetEye.y + creativeConfig.eyeHeight, targetEye.z] };
+    return Number.isFinite(avatarPunchDistanceSquared(attacker, target)) ? { id: nearest.id, distance } : null;
   }
 
   const incoming = new THREE.Vector3();

@@ -145,18 +145,20 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     ray.far = avatar.distance - .05;
     const solids = [...(getEnvironment().terrainMeshes ?? []), ...getObstacles(),
       ...workshop.group.children.filter(mesh => mesh.userData.creationId && !mesh.userData.isDraft)];
-    const obstructed = ray.intersectObjects(solids.filter(mesh => mesh.visible), false).length > 0;
+    const obstruction = ray.intersectObjects(solids.filter(mesh => mesh.visible), false)[0];
     ray.far = far;
-    return obstructed ? null : avatar;
+    return obstruction?.distance < avatar.distance - .05 ? null : avatar;
   }
-  function pointerContext() {
+  function pointerContext(event, { start = false } = {}) {
     const state = currentState();
     if (!aiming || !state.current || state.current.committed || !state.canEdit) return null;
     const token = draftToken(state);
     if (pending || state.busy || blocked()) return {mode:"blocked",token};
     // Gesture routing depends on the button, not terrain. Do not raycast the
     // entire city on every look event; place() validates the actual hit afresh.
-    return {mode:"place",token};
+    const context = {mode:"place",token};
+    if (start) context.targetId = avatarHit(event)?.id ?? null;
+    return context;
   }
   function ownHit(event) {
     if (!cast(event)) return null;
@@ -313,12 +315,16 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
       dimensions + (result.valid ? (compactHints() ? "配置できます · 「STL作品」から配置" : "配置できます · 右クリックで置く · ホイールでサイズ変更") : currentState().message));
     return result.valid;
   }
-  async function place(event) {
+  async function place(event, targetId = null) {
     const state = currentState();
     if (blocked() || !state.canEdit || state.busy || !aiming || pending || isLooking()) return;
     if (event?.pointerType === "mouse" && event.button === 2) {
       const avatar = avatarHit(event);
-      if (avatar) { onPunch(avatar.id); return; }
+      if (targetId) {
+        if (avatar?.id === targetId) onPunch(targetId);
+        return;
+      }
+      if (avatar) return;
     }
     if (!preview(event)) return;
     pending = true;
@@ -360,10 +366,12 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
       consumeLeftClick=true;
       report("回収中 0% · 左ボタンを押し続けてください（0.8秒）");
       event.preventDefault?.(); event.stopImmediatePropagation?.();
-    } else if(event.button===2 && (!isCreative() || locked()) && pointerContext()?.mode==="place") {
+    } else if(event.button===2 && (!isCreative() || locked())) {
+      const context = pointerContext(event, { start:true });
+      if (context?.mode !== "place") return;
       // Creative cursor gestures are routed by creative-controls. Orbit/locked
       // input uses the same release-only rule here, with a fresh ground check.
-      rightClick={...gesture,buttons:2,token:draftToken(currentState())};
+      rightClick={...gesture,buttons:2,token:context.token,targetId:context.targetId};
       event.preventDefault?.();
     }
   },true);
@@ -381,7 +389,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     if(!gesture || event.pointerId!==gesture.pointerId || event.button!==2) return;
     rightClick=null;
     if(!blocked() && gesture.identity===identityToken() && gesture.token===draftToken(currentState()) &&
-      Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<=5) void place(event);
+      Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<=5) void place(event,gesture.targetId);
   });
   canvas.addEventListener("click",event=>{
     if(!consumeLeftClick) return;

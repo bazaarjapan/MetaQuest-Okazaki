@@ -50,26 +50,30 @@ test("yaw interpolation follows shortest arc around +/-pi", () => {
   near(interpolateYaw(0, 1, 2), 1); assert.equal(interpolateYaw(NaN, 1, 1), 0);
 });
 
-test("avatar click selects the frontmost rendered body, including distant peers", () => {
+test("avatar click selects the frontmost rendered body and uses the player's eye, not the camera", () => {
   const f = fixture();
   f.set({ participants: [participant("own", { position: [1, 21.65, 7] }),
     participant("far", { position: [1, 21.65, 3] }), participant("near", { position: [1, 21.65, 5] })] });
   const ray = new THREE.Raycaster(new THREE.Vector3(1, 21.1, 8), new THREE.Vector3(0, 0, -1));
-  assert.equal(f.presence.pickAvatar(ray), null, "new avatars have not been drawn yet");
+  const pick = (position = [1, 21.65, 6.5], yaw = 0) => f.presence.pickAvatar(ray, { position, yaw });
+  assert.equal(pick(), null, "new avatars have not been drawn yet");
   f.presence.update(.016, new THREE.Vector3(100, 21, 8));
   assert.ok(f.presence.getState().actors.every(actor => actor.distant));
-  const front = f.presence.pickAvatar(ray);
+  const front = pick();
   assert.equal(front.id, "near");
   assert.ok(front.distance > 2.8 && front.distance < 3);
+  assert.equal(pick([1, 21.65, 20]), null, "an unreachable avatar does not steal this click");
+  assert.equal(pick([1, 21.65, 4.5]), null, "the forward-facing actor behind a visible back-facing hit cannot replace it");
+  assert.equal(pick([1, 21.65, 2.1], Math.PI), null, "the reachable actor behind an out-of-range hit cannot replace it");
 
   f.presence.group.position.x = 2;
-  assert.equal(f.presence.pickAvatar(ray), null);
+  assert.equal(pick(), null);
   ray.ray.origin.x = 3;
-  assert.equal(f.presence.pickAvatar(ray).id, "near", "raycast uses current scene transforms");
+  assert.equal(pick([3, 21.65, 6.5]).id, "near", "raycast uses current scene transforms");
   f.presence.group.children[1].getObjectByName("avatar-blocks").visible = false;
-  assert.equal(f.presence.pickAvatar(ray).id, "far");
+  assert.equal(pick([3, 21.65, 4.5]).id, "far");
   f.set({ connection: "offline" });
-  assert.equal(f.presence.pickAvatar(ray), null);
+  assert.equal(pick(), null);
   f.presence.dispose();
 });
 
@@ -83,14 +87,15 @@ test("avatar click leaves visible nameplates and wings out of the hit area", () 
   camera.updateMatrixWorld();
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(), camera);
+  const attacker = { position: [1, 21.65, 4], yaw: 0 };
   avatar.updateWorldMatrix(true, true);
   assert.ok(ray.intersectObject(avatar.getObjectByName("school-avatar-nickname"), false).length);
-  assert.equal(f.presence.pickAvatar(ray), null);
+  assert.equal(f.presence.pickAvatar(ray, attacker), null);
 
   ray.ray.origin.set(1.285, 21.25, 8);
   const wings = [avatar.getObjectByName("wing-shell-0"), avatar.getObjectByName("wing-shell-1")];
   assert.ok(ray.intersectObjects(wings, false).length);
-  assert.equal(f.presence.pickAvatar(ray), null);
+  assert.equal(f.presence.pickAvatar(ray, attacker), null);
   f.presence.dispose();
 });
 

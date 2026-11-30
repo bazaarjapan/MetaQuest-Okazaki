@@ -299,7 +299,8 @@ const workshop = createWorkshop(THREE, { scene, renderer, domElement: renderer.d
   onChange: () => { renderer.shadowMap.needsUpdate = true; } });
 const hotbar = createHotbar({ workshop, getUser: () => schoolState.user, scene, camera, canvas: renderer.domElement,
   getEnvironment: stlPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getMeshes().filter(mesh=>mesh.userData.regionType==='building')],
-  pickAvatar: (ray) => presence.pickAvatar(ray), onPunch: (targetId) => punch(false, targetId),
+  pickAvatar: (ray) => presence.pickAvatar(ray, { position: userPosition().toArray(), yaw: playerYaw() }),
+  onPunch: (targetId) => punch(false, targetId),
   isXR: () => state.xr, isXRPending: () => xrEntering || creative?.getState().suspendedXR, menu: adaptiveUi,
   onActivate: () => {
     if (!activityAllowed || !state.ready || adaptiveUi.getState().mobile || questBrowser ||
@@ -361,8 +362,8 @@ creative = createCreativeControls(THREE, { camera, rig, domElement: renderer.dom
   cameraGroundHeight:terrainOnlySample,
   cameraObstacles: () => [...city.children, ...regionStreamer.getCameraMeshes()],
   onChange: () => syncAvatarViewButtons(),
-  onFlightClick: (event) => { void hotbar.place(event); },
-  getPointerContext: (event) => hotbar.pointerContext(event),
+  onFlightClick: (event, targetId) => { void hotbar.place(event, targetId); },
+  getPointerContext: (event, options) => hotbar.pointerContext(event, options),
   onPointerActivate: () => {
     if (!activityAllowed || state.xr || xrEntering || workshop.isPicking() || adaptiveUi.getState().open || document.querySelector("dialog[open]")) return;
     renderer.domElement.focus(); if (!state.free) setFree(true);
@@ -464,6 +465,11 @@ const presence = createSchoolPresence(THREE, { scene, client: schoolClient });
 const vrWorkshop = createVRWorkshop(THREE, { camera, workshop, client: schoolClient,
   embedded: true,
   onShadowChange: () => { renderer.shadowMap.needsUpdate = true; } });
+function playerYaw() {
+  const view = creative.getState();
+  return !state.xr && view.mode === "creative" ? view.yaw :
+    new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
+}
 function punch(inXR, targetId) {
   if (!activityAllowed || state.xr !== inXR || xrEntering || xrExitPending || pendingXRView || document.hidden ||
       document.querySelector("dialog[open]") || workshop.isPicking()) return false;
@@ -1691,9 +1697,7 @@ renderer.setAnimationLoop((time, frame) => {
     if (activityAllowed && schoolState.user && schoolState.world && schoolState.connection === "connected" &&
         restoredWorld === schoolState.world.id && !pendingXRView && !document.hidden &&
         (!state.xr || renderer.xr.getSession()?.visibilityState === "visible")) {
-      const yaw = !state.xr && creative.getState().mode === "creative" ? creative.getState().yaw :
-        new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), "YXZ").y;
-      schoolClient.sendPose({ position: userPosition().toArray(), yaw,
+      schoolClient.sendPose({ position: userPosition().toArray(), yaw: playerYaw(),
         animation: !state.xr && creative.getState().mode === "creative" ? creative.getState().animation : undefined });
     }
     presence.update(dt, userPosition());
