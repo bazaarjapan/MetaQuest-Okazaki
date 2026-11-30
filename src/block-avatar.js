@@ -1,6 +1,14 @@
 import { validAvatarMotion } from "./avatar-motion.js";
 import { avatarDesign, avatarDesignFields, avatarOptions } from "./avatar-design.js";
 import { avatarDetailBlocks } from "./avatar-detail.js";
+const punchDuration = .34, hitDuration = .25, hitDelay = .11;
+
+function actionEnvelope(phase, peak) {
+  if (phase <= 0 || phase >= 1) return 0;
+  const height = phase < peak ? phase / peak : (1 - phase) / (1 - peak);
+  return height * height * (3 - 2 * height);
+}
+
 // Original, low-cost block-shaped avatar. No third-party character assets.
 export function avatarAppearance(identity) {
   // Only the server's opaque user ID seeds the look. No name, email, Google
@@ -115,6 +123,11 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   const body = new THREE.Group(); body.name = "avatar-body"; body.position.y = 1;
   for (const child of [...group.children]) { child.position.y -= 1; body.add(child); }
   group.add(body);
+  const leftArmRest = leftArm.position.clone();
+  let punchAt = null, hitAt = null, punchStrength = 0, hitStrength = 0;
+  function startPunch(time) { if (!disposed && Number.isFinite(time)) punchAt = time; }
+  function startHit(time) { if (!disposed && Number.isFinite(time)) hitAt = time + hitDelay; }
+  function clearPunches() { punchAt = hitAt = null; }
   let motion = "idle";
   let appearance, design = avatarDesign(initialDesign), requestedDesign = initialDesign;
   let skirt = false, legHeight = .76, legDepth = .27;
@@ -220,6 +233,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   function setIdentity(value) {
     if (disposed || value === identity) return;
     identity = value;
+    clearPunches();
     applyAppearance();
   }
   function setDesign(value) {
@@ -235,7 +249,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   torso.userData.avatarPart = true;
   group.visible = false;
   function update({ position = [0, 0, 0], yaw = 0, pitch = 0,
-    moving = false, animation, time = 0, visible = true, distant = false } = {}) {
+    moving = false, animation, time = 0, actionTime, visible = true, distant = false } = {}) {
     if (disposed) return;
     if (Array.isArray(position)) {
       if (position.length === 3 && position.every(Number.isFinite)) group.position.fromArray(position);
@@ -246,10 +260,28 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
     head.rotation.x = Number.isFinite(pitch) ? Math.max(-1.4, Math.min(1.4, pitch)) : 0;
     motion = validAvatarMotion(animation) ? animation : moving ? "walk" : "idle";
     group.visible = Boolean(visible);
+    const wasReacting = punchStrength > 0 || hitStrength > 0;
+    punchStrength = hitStrength = 0;
+    if (punchAt !== null || hitAt !== null) {
+      // Gestures have their own clock. Switching view or pausing movement
+      // must not freeze them in place or resume them when input returns.
+      const clock = Number.isFinite(actionTime) ? actionTime : performance.now() / 1000;
+      if (punchAt !== null) {
+        const phase = (clock - punchAt) / punchDuration;
+        if (phase >= 1) punchAt = null;
+        else if (!distant) punchStrength = actionEnvelope(phase, .38);
+      }
+      if (hitAt !== null) {
+        const phase = (clock - hitAt) / hitDuration;
+        if (phase >= 1) hitAt = null;
+        else if (!distant) hitStrength = actionEnvelope(phase, .22);
+      }
+    }
+    const reacting = punchStrength > 0 || hitStrength > 0;
     // At a distance the colored body and nickname still track the player.
     // Idle or distant classmates can translate/turn without rebuilding bones.
     const stance = distant ? "distant" : motion;
-    if (batch && !batchDirty && (distant || motion === "idle") &&
+    if (batch && !batchDirty && !wasReacting && !reacting && (distant || motion === "idle") &&
         stance === previousStance && head.rotation.x === previousPitch) return;
     if (distant !== (previousStance === "distant")) batchDirty = true;
     previousStance = stance;
@@ -263,14 +295,21 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
     leftLeg.rotation.x = legSwing;
     rightLeg.rotation.x = -legSwing;
     rightArm.rotation.x = swing;
-    leftArm.rotation.x = -swing;
+    leftArm.rotation.x = reacting ? -swing * (1 - punchStrength) + 1.48 * punchStrength - .3 * hitStrength : -swing;
+    if (wasReacting || reacting) {
+      leftArm.position.set(leftArmRest.x + .07 * punchStrength, leftArmRest.y + .085 * punchStrength,
+        leftArmRest.z - .24 * punchStrength);
+      head.rotation.z = .22 * hitStrength;
+    }
     // Rotating a box around its centre can dip a corner below the foot plane.
     const halfLegHeight = legHeight / 2;
     for (const leg of [leftLeg, rightLeg]) {
       const verticalRadius = halfLegHeight * Math.abs(Math.cos(leg.rotation.x)) + legDepth / 2 * Math.abs(Math.sin(leg.rotation.x));
       leg.position.y = halfLegHeight - 1 + Math.max(0, verticalRadius - halfLegHeight);
     }
-    leftArm.rotation.z = airborne ? -.35 : 0; rightArm.rotation.z = airborne ? .35 : 0;
+    leftArm.rotation.z = airborne ? -.35 : 0;
+    if (reacting) leftArm.rotation.z += .3 * punchStrength - .25 * hitStrength;
+    rightArm.rotation.z = airborne ? .35 : 0;
     wings.forEach(({hinge, inner, sign}) => {
       hinge.visible = !distant;
       hinge.rotation.z = airborne ? sign * .65 : 0;
@@ -302,9 +341,10 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
       batchDirty = true;
     }
   }
-  return { group, hand, update, setHolding, setColor, setIdentity, setDesign, dispose,
+  return { group, hand, update, setHolding, setColor, setIdentity, setDesign, startPunch, startHit, clearPunches, dispose,
     getState: () => ({ position: group.position.toArray(), yaw: group.rotation.y,
       pitch: head.rotation.x, visible: group.visible, disposed, holding, animation: motion,
+      punching: punchStrength > 0, reactingToHit: hitStrength > 0,
       wingsOpen: motion === "glide" || motion === "boost", boosting: motion === "boost",
       meshCount: batch ? 21 - cubes.length : 20 + localDetails.length, lineCount: 2,
       geometryCount: geometries.size, materialCount: materials.size, appearance: { ...appearance }, design: design && { ...design } }) };

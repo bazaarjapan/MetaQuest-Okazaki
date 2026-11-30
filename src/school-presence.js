@@ -65,7 +65,7 @@ export function createSchoolPresence(THREE, { scene, client,
   const group = new THREE.Group(); group.name = "school-presence";
   scene.add(group);
   const actors = new Map();
-  let context = null, disposed = false, time = 0, motionGraceSeconds = 0;
+  let context = null, restoreCommit = null, disposed = false, time = 0, motionGraceSeconds = 0;
 
   function remove(id) {
     const actor = actors.get(id); if (!actor) return;
@@ -74,6 +74,7 @@ export function createSchoolPresence(THREE, { scene, client,
   }
 
   function clear() { for (const id of [...actors.keys()]) remove(id); }
+  function clearPunches() { for (const actor of actors.values()) actor.avatar.clearPunches(); }
 
   const incoming = new THREE.Vector3();
   function accept(participant, feet) {
@@ -114,6 +115,11 @@ export function createSchoolPresence(THREE, { scene, client,
       `${state.user.id}:${state.world.id}` : null;
     const contextChanged = nextContext !== context;
     if (contextChanged) { clear(); context = nextContext; }
+    const nextRestoreCommit = state?.restoreCommit ?? null;
+    if (restoreCommit !== nextRestoreCommit) {
+      restoreCommit = nextRestoreCommit;
+      clearPunches();
+    }
     group.visible = Boolean(context);
     if (!context) return;
     // Sparse updates from low-FPS peers can straddle multiple display frames.
@@ -134,8 +140,13 @@ export function createSchoolPresence(THREE, { scene, client,
   receive(client.getState());
   const unsubscribe = client.subscribe(receive);
 
-  return { group,
-    update(dt = 0, viewerPosition) {
+  return { group, clearPunches,
+    playPunch(actorId, targetId, time) {
+      if (disposed || !context) return;
+      actors.get(actorId)?.avatar.startPunch(time);
+      actors.get(targetId)?.avatar.startHit(time);
+    },
+    update(dt = 0, viewerPosition, actionTime) {
       if (disposed) return;
       const delta = Number.isFinite(dt) ? Math.max(0, Math.min(0.25, dt)) : 0;
       time += delta;
@@ -148,7 +159,8 @@ export function createSchoolPresence(THREE, { scene, client,
           actor.distant = actor.position.distanceToSquared(viewerPosition) > limit ** 2;
         }
         actor.avatar.update({ position: actor.position, yaw: actor.yaw,
-          animation: time - actor.motionTime < motionGraceSeconds ? actor.animation ?? "walk" : "idle", time, distant: actor.distant });
+          animation: time - actor.motionTime < motionGraceSeconds ? actor.animation ?? "walk" : "idle",
+          time, actionTime, distant: actor.distant });
       }
     },
     getState: () => ({ visible: group.visible, count: actors.size, disposed,
@@ -156,7 +168,8 @@ export function createSchoolPresence(THREE, { scene, client,
         const avatar = actor.avatar.getState();
         return { id: actor.id, name: actor.name, distant: actor.distant,
         color: actor.color, position: actor.position.toArray(), target: actor.target.toArray(),
-        yaw: actor.yaw, animation: avatar.animation, meshes: avatar.meshCount,
+          yaw: actor.yaw, animation: avatar.animation, meshes: avatar.meshCount,
+          punching: avatar.punching, reactingToHit: avatar.reactingToHit,
         label: actor.label.getState(), appearance: avatar.appearance, design: avatar.design };
       }) }),
     dispose() {

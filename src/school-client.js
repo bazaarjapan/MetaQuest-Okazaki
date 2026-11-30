@@ -1,3 +1,5 @@
+import { avatarPunchCooldownMs } from "./avatar-punch.js";
+
 // Identity and room writes go only to the same-origin Worker. Tokens are never
 // persisted in browser storage; the server owns the HttpOnly session cookie.
 const clone = (value) => structuredClone(value);
@@ -46,12 +48,12 @@ export function createSchoolClient(options = {}) {
   const setEvery = options.setIntervalImpl ?? globalThis.setInterval;
   const clearEvery = options.clearIntervalImpl ?? globalThis.clearInterval;
   const state = { configured: false, user: null, world: null, worlds: [], assets: [], objects: [], participants: [], snapshots: [], revision: 0, restoreCommit: null, snapshotSeq: 0, connection: "guest", error: null, movementWarning: null, pendingSaves:0, saveError:false };
-  const listeners = new Set(), pending = new Map();
+  const listeners = new Set(), punchListeners = new Set(), pending = new Map();
   const readonlySnapshot = readonlySnapshotFactory();
   let csrf = null, nonce = null, clientId = null, authEpoch = 0, roomEpoch = 0;
   let socket = null, heartbeat = null, reconnectTimer = null, openingTimer = null, retry = 0;
   let poseSeq = 0, lastPoseAt = -Infinity, lastEditAt = -Infinity, lastFullStateRevision = -1, initialized = null, sessionRefresh = null;
-  let lastSentPose = null;
+  let lastSentPose = null, lastPunchAt = -Infinity;
   let editTail = Promise.resolve();
   let metadataRefresh = null;
   let movementRecoveryTimer = null;
@@ -79,6 +81,7 @@ export function createSchoolClient(options = {}) {
     for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError(code)); }
     pending.clear(); retry = 0; poseSeq = 0; lastPoseAt = lastEditAt = -Infinity; lastFullStateRevision = -1; metadataRefresh = null;
     lastSentPose = null;
+    lastPunchAt = -Infinity;
     editTail = Promise.resolve();
     state.pendingSaves=0;state.saveError=false;
     if (!keepWorld) { state.world = null; state.assets = []; state.objects = []; state.snapshots = []; state.revision = 0; }
@@ -327,6 +330,14 @@ export function createSchoolClient(options = {}) {
         state.snapshotSeq++;
         if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
         emit("room");
+      } else if (value.type === "punch") {
+        if (state.connection !== "connected" || value.restoreCommit !== state.restoreCommit ||
+            typeof value.actorId !== "string" || !idPattern.test(value.actorId) || value.targetId === value.actorId ||
+            (value.targetId !== null && (typeof value.targetId !== "string" || !idPattern.test(value.targetId)))) return;
+        const event = Object.freeze({ actorId: value.actorId, targetId: value.targetId });
+        for (const listener of punchListeners) {
+          try { listener(event); } catch { /* An animation must not interrupt the room connection. */ }
+        }
       } else if (value.type === "participants" && Array.isArray(value.participants)) { state.participants = clone(value.participants); emit("participants"); }
       else if (value.type === "pose" && value.participant?.id) {
         // Only our server-accepted movement proves recovery. Peer movement and
@@ -526,7 +537,17 @@ export function createSchoolClient(options = {}) {
     return true;
   }
   function subscribe(listener) { listeners.add(listener); listener(readonlySnapshot({ ...state }), "state"); return () => listeners.delete(listener); }
-  function destroy() { clearRoom("client_closed"); listeners.clear(); authEpoch++; csrf = nonce = null; }
-  return { init, subscribe, getState, prepareGoogleLogin, login, refreshSession, logout, createWorld, joinWorld, openWorld, leaveWorld,
-    loginStudent, enterClassroom, students, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, destroy };
+  function subscribePunch(listener) { punchListeners.add(listener); return () => punchListeners.delete(listener); }
+  function punch() {
+    const time = now();
+    if (!state.user || !state.world || state.connection !== "connected" || socket?.readyState !== 1 ||
+        time - lastPunchAt < avatarPunchCooldownMs) return false;
+    try { socket.send(JSON.stringify({ type: "punch", restoreCommit: state.restoreCommit })); }
+    catch { return false; }
+    lastPunchAt = time;
+    return true;
+  }
+  function destroy() { clearRoom("client_closed"); listeners.clear(); punchListeners.clear(); authEpoch++; csrf = nonce = null; }
+  return { init, subscribe, subscribePunch, getState, prepareGoogleLogin, login, refreshSession, logout, createWorld, joinWorld, openWorld, leaveWorld,
+    loginStudent, enterClassroom, students, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, punch, destroy };
 }

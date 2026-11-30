@@ -310,6 +310,8 @@ const hotbar = createHotbar({ workshop, getUser: () => schoolState.user, scene, 
   isLooking: () => creative?.getState().mouseIntent === "look",
   isCreative: () => creative?.getState().mode === "creative" });
 const ownAvatar = createBlockAvatar(THREE);
+const avatarPunchButton = $("#avatar-punch"), mobilePunchButton = $("#mobile-avatar-punch"), avatarPunchFeedback = $("#avatar-punch-feedback");
+let punchFeedbackTimer = null;
 const ownAvatarLabel = createAvatarLabel(THREE, { parent: ownAvatar.group });
 let ownIdentity = null, ownColor = null;
 scene.add(ownAvatar.group);
@@ -377,6 +379,8 @@ $("#control-mode").onchange = (event) => {
     ? "WASD：移動 · Z長押し：ロケット · X：停止 · F5：視点 · Esc：メニュー" : "ドラッグで回転 · ホイールで拡大";
 };
 function syncAvatarViewButtons() {
+  avatarPunchButton.hidden = mobilePunchButton.hidden = !activityAllowed || state.xr || xrEntering;
+  mobilePunchButton.disabled = adaptiveUi.getState().open;
   const current = creative?.getState();
   const hint = $("#rocket-hint");
   if (hint) hint.hidden = !state.ready || state.xr || current?.mode !== "creative";
@@ -459,6 +463,41 @@ const presence = createSchoolPresence(THREE, { scene, client: schoolClient });
 const vrWorkshop = createVRWorkshop(THREE, { camera, workshop, client: schoolClient,
   embedded: true,
   onShadowChange: () => { renderer.shadowMap.needsUpdate = true; } });
+function punch(inXR) {
+  if (!activityAllowed || state.xr !== inXR || xrEntering || xrExitPending || pendingXRView || document.hidden ||
+      document.querySelector("dialog[open]") || workshop.isPicking()) return false;
+  if (inXR ? vrGuideOpen || vrWorkshop.getState().picking : adaptiveUi.getState().open) return false;
+  return schoolClient.punch();
+}
+avatarPunchButton.onclick = mobilePunchButton.onclick = () => punch(false);
+window.addEventListener("keydown", (event) => {
+  if (event.code !== "KeyJ" || event.repeat || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey ||
+      event.target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false])")) return;
+  if (punch(false)) event.preventDefault();
+});
+function hidePunchFeedback() {
+  clearTimeout(punchFeedbackTimer);
+  punchFeedbackTimer = null;
+  avatarPunchFeedback.hidden = true;
+  avatarPunchFeedback.textContent = "";
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) return;
+  ownAvatar.clearPunches(); presence.clearPunches(); hidePunchFeedback();
+});
+schoolClient.subscribePunch(({ actorId, targetId }) => {
+  if (!activityAllowed || document.hidden) return;
+  const time = performance.now() / 1000;
+  const ownAction = actorId === schoolState.user?.id, ownHit = targetId === schoolState.user?.id;
+  if (ownAction) ownAvatar.startPunch(time);
+  if (ownHit) ownAvatar.startHit(time);
+  presence.playPunch(actorId, targetId, time);
+  if (state.xr || (!ownAction && !ownHit)) return;
+  clearTimeout(punchFeedbackTimer);
+  avatarPunchFeedback.hidden = false;
+  avatarPunchFeedback.textContent = ownHit ? "パンチが当たりました" : targetId ? "ヒット！" : "パンチ";
+  punchFeedbackTimer = setTimeout(hidePunchFeedback, 850);
+});
 let lastSchoolSnapshot = 0, restoredWorld = null;
 function syncActivityGate() {
   const previous = activityAllowed;
@@ -486,8 +525,13 @@ function adoptSchoolPose() {
   restoredWorld = schoolState.world.id;
 }
 schoolClient.subscribe((next, event) => {
+  const previous = schoolState;
   schoolState = next;
   if (event === "pose") return;
+  if (previous.connection === "connected" && (next.connection !== "connected" ||
+      previous.world?.id !== next.world?.id || previous.restoreCommit !== next.restoreCommit)) {
+    ownAvatar.clearPunches(); hidePunchFeedback();
+  }
   stationLandmark.setWorks(next.objects);
   $("#open-workshop").textContent = next.user && next.world ? "自分のSTL作品" : "STL作品（ログイン）";
   if (ownIdentity !== (next.user?.id ?? null)) {
@@ -1315,6 +1359,7 @@ const regionMapRect = fieldRegionMapRect;
 vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   getViewState: () => ({ free: state.free, regionReady: Boolean(regionManifest),
     guideNear: activityAllowed && castleGuide.getState().nearby, guideOpen: vrGuideOpen,
+    punchEnabled: activityAllowed,
     location: locationHud.getState().text,
     horizontalSpeed: flight.horizontalSpeed, verticalSpeed: flight.verticalSpeed }),
   drawMap: (context, rect) => {
@@ -1322,6 +1367,7 @@ vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   },
   onAction: (action, { x, y, rect }) => {
     if (action === "return") return returnTo2D();
+    if (action === "punch") return punch(true);
     if (action === "free") { setFree(!state.free); return; }
     if (action === "castle-guide-talk") {
       if (!activityAllowed || !castleGuide.getState().nearby) return false;

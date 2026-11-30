@@ -17,6 +17,14 @@
 #placement-crosshair { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); color:white; text-shadow:0 0 3px #000; font-size:28px; pointer-events:none; }
 #simple-menu, #simple-login { position:absolute; top:12px; z-index:8; background:#fffef3ed; }
 #simple-menu { right:14px; } #simple-login { right:140px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#avatar-punch { position:absolute; top:226px; left:16px; z-index:7; min-height:44px; border-color:#76a69a; background:#f2fbf6; color:#174c43; }
+#avatar-punch kbd { margin-left:5px; padding:1px 4px; border:1px solid #9bbdb4; border-radius:4px; }
+#avatar-punch-feedback { position:absolute; top:61%; left:50%; transform:translateX(-50%); z-index:7;
+  margin:0; padding:6px 12px; border:1px solid #7ac3a9; border-radius:8px; background:#12332e; color:#f4fff6;
+  font-size:13px; font-weight:700; pointer-events:none; }
+body[data-panel-open=true] #avatar-punch { display:none; }
+@media (min-width:1440px) { #avatar-punch { top:174px; } }
+@media (min-width:1001px) and (max-height:440px) { #avatar-punch { top:auto; bottom:14px; } }
 body[data-panel-open=false] main { grid-template-columns:minmax(0,1fr); }
 body[data-panel-open=false] #control-panel { display:none; }
 body[data-panel-open=true] #control-panel { display:flex; }
@@ -40,10 +48,16 @@ body[data-panel-open=true] #control-panel { display:flex; }
  #simple-menu,#simple-login { top:6px; min-height:40px; font-size:12px; padding:6px 10px; }
  #simple-menu { right:8px; }
  #simple-login { left:8px; right:auto; max-width:44%; }
+ #avatar-punch { display:none; }
+ #mobile-toolbar:has(#mobile-avatar-punch:not([hidden])) { grid-template-columns:repeat(3,minmax(0,1fr)) repeat(2,minmax(52px,1.2fr)) minmax(48px,1fr); }
+ #mobile-toolbar #mobile-avatar-punch { color:#174c43; background:#e5f4ed; padding-inline:2px; }
  #north { top:8px; left:50%; right:auto; transform:translateX(-50%); }
  .map-label { top:116px; left:8px; right:auto; max-width:calc(100% - 174px); }
  .map-label span,.map-label small,#rocket-hint { display:none; }
  .map-label strong { font-size:13px; }
+}
+@media (max-width:360px) {
+ #mobile-toolbar:has(#mobile-avatar-punch:not([hidden])) button { padding-inline:2px; font-size:11px; }
 }
 @media (max-width:520px) {
  #stl-hotbar .empty-slot span { font-size:0; }
