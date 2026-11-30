@@ -77,7 +77,10 @@ export function createSchoolChat({ client, canvas, canOpen, onOpen }) {
     } catch (error) {
       if (current === session) status.textContent = errors[error.code] ?? "送信できませんでした。接続を確認して再送してください。";
     } finally {
-      if (current === session) { sending = false; updateInput(); }
+      if (current === session) {
+        sending = false;
+        updateInput(!status.textContent);
+      }
     }
   }
   function setAvailable(value) {
