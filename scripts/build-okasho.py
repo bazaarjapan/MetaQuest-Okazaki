@@ -439,16 +439,19 @@ def model(font_file):
         roof(architecture, link["outline"], link["top"] + .026, "AFB7AE")
     architecture.object(finish, glazing, set(GLASS))
 
+    surfaces = Part("Okasho ground finishes", transform)
+    for patch in layout["grounds"]["field"]:
+        upward_surface(surfaces, patch, SAND)
+    for patch in layout["grounds"]["forecourt"]:
+        upward_surface(surfaces, patch, PAVEMENT)
+    for patch in layout["grounds"]["entrance"]:
+        upward_surface(surfaces, patch, "A8A597")
+    for patch in layout["grounds"]["beds"]:
+        upward_surface(surfaces, patch, "788363")
+    surfaces.object(paint_material("Okasho ground finishes", .79, .02))
+
     grounds = Part("Sakae-cho school grounds | granite gate, green nets and planting", transform)
     gate(grounds, layout["gate"], kanji)
-    for patch in layout["grounds"]["field"]:
-        upward_surface(grounds, patch, SAND)
-    for patch in layout["grounds"]["forecourt"]:
-        upward_surface(grounds, patch, PAVEMENT)
-    for patch in layout["grounds"]["entrance"]:
-        upward_surface(grounds, patch, "A8A597")
-    for patch in layout["grounds"]["beds"]:
-        upward_surface(grounds, patch, "788363")
     for fence in layout["fieldNet"]:
         fencing(grounds, fence, 7.4, spacing=5.4)
     perimeter_line = layout["riverFence"]
