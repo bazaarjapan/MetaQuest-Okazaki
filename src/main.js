@@ -4,6 +4,8 @@ import { createStationSurveyVisual } from "./station-survey.js";
 import { createCastleLandmark } from "./castle-landmark.js";
 import { createHigashiLandmark, createHigashiTownLandmark } from "./higashi-landmark.js";
 import { supportsHigashiReplacement } from "./higashi-survey.js";
+import { createOkashoLandmark } from "./okasho-landmark.js";
+import { supportsOkashoReplacement } from "./okasho-survey.js";
 import { createCastleGuide } from "./castle-guide.js";
 import { castleGuideCopy } from "./castle-guide-copy.js";
 import { matchesCastleTile } from "./castle-site.js";
@@ -204,9 +206,10 @@ const regionStreamer = createRegionStreamer(THREE, regionGroup,{fieldUniform,eve
 const castleLandmark = createCastleLandmark(scene, { onVisibility: regionStreamer.setCastleReplacement });
 const higashiLandmark = createHigashiLandmark(scene, { onVisibility: regionStreamer.setHigashiReplacement });
 const higashiTown = createHigashiTownLandmark(scene);
+const okashoLandmark = createOkashoLandmark(scene, { onVisibility: regionStreamer.setOkashoReplacement });
 const nearField=createNearField(THREE,{maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),citySurfaceUniforms:citySurfaceMap.uniforms,gameUniform:fieldUniform});
 const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding });
-let regionManifest = null, regionUiTime = 0, castleSiteReady = false, higashiSiteReady = false;
+let regionManifest = null, regionUiTime = 0, castleSiteReady = false, higashiSiteReady = false, okashoSiteReady = false;
 const textures = new Map();
 let detail = null, terrainMesh = null, terrainFile = "Texture-001.png";
 const raycaster = new THREE.Raycaster(),
@@ -676,6 +679,7 @@ async function loadRegion() {
   regionStreamer.setManifest(fieldRegionManifest());
   castleSiteReady = buildings.tiles.some(matchesCastleTile);
   higashiSiteReady = supportsHigashiReplacement(buildings.tiles);
+  okashoSiteReady = supportsOkashoReplacement(buildings.tiles);
   state.regionReady = true;
   state.regionError = null;
   document.querySelectorAll("[data-region-view]").forEach(button => (button.disabled = false));
@@ -1582,6 +1586,7 @@ renderer.setAnimationLoop((time, frame) => {
     castleLandmark.update(observer, castleSiteReady, time);
     higashiLandmark.update(observer, higashiSiteReady && fieldStyle === "game", time);
     higashiTown.update(observer, higashiSiteReady && fieldStyle === "game", time);
+    okashoLandmark.update(observer, okashoSiteReady && fieldStyle === "game", time);
     // In VR the ground clearance applies to the reference-space origin below the viewer's head.
     castleGuide.update(observer, time, Boolean(regionManifest), state.xr ? rig.position.y : observer.y);
     const guideNear = activityAllowed && castleGuide.getState().nearby;
@@ -1724,6 +1729,7 @@ window.__okazaki = {
     castleLandmark: castleLandmark.getState(),
     higashiLandmark: higashiLandmark.getState(),
     higashiTown: higashiTown.getState(),
+    okashoLandmark: okashoLandmark.getState(),
     castleGuide: castleGuide.getState(),
     stationDistrict: stationDistrict.getState(),
     device: { questBrowser },

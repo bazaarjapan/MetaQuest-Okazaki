@@ -83,6 +83,17 @@ export const viewpoints = {
     question: "明大寺本町の駅前通り",
     detail: "駅前通りから、乙川を渡る桜城橋へつながっています。",
   },
+  okasho: {
+    title: "岡崎商業高校",
+    description: "栄町の校舎と運動場",
+    position: [2100, 25.3, -2510],
+    target: [2099, 22.7, -2456],
+    vrPosition: [2100, 22.2, -2504],
+    ground: 20.5,
+    region: true,
+    question: "岡崎商業高校の校舎",
+    detail: "正門から見える校舎の窓や、運動場との位置関係を見てみましょう。",
+  },
 };
 export function deadzone(value, threshold = 0.18) {
   const axis = Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
