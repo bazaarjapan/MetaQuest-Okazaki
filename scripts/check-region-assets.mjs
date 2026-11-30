@@ -205,11 +205,34 @@ for (const image of castleModel.images ?? []) {
 }
 assert.ok(castleDecodedBytes <= 16 * 1024 * 1024, "Castle textures stay within the decoded memory budget");
 authoredModels.set(`station/${castleAsset.file}`, castleAsset.sha256);
+const { higashiAsset } = await import("../src/higashi-asset.js");
+const { higashiBudget } = await import("../src/higashi-landmark.js");
+assert.equal(higashiAsset.file, "higashi-okazaki.glb");
+const higashi = await readFile(new URL(`station/${higashiAsset.file}`, publicRoot));
+assert.equal(higashi.length, higashiAsset.bytes);
+assert.ok(higashi.length <= higashiBudget.bytes);
+assert.equal(higashi.toString("utf8", 0, 4), "glTF");
+assert.equal(higashi.readUInt32LE(4), 2);
+assert.equal(higashi.readUInt32LE(8), higashi.length);
+const higashiModel = JSON.parse(higashi.toString("utf8", 20, 20 + higashi.readUInt32LE(12)));
+const higashiPrimitives = higashiModel.nodes.flatMap(node =>
+  node.mesh === undefined ? [] : higashiModel.meshes[node.mesh].primitives);
+let higashiTriangles = 0;
+for (const primitive of higashiPrimitives) {
+  assert.ok(primitive.mode === undefined || primitive.mode === 4);
+  higashiTriangles += higashiModel.accessors[primitive.indices ?? primitive.attributes.POSITION].count / 3;
+}
+assert.equal(higashiTriangles, higashiAsset.triangles);
+assert.ok(higashiTriangles > 0 && higashiTriangles <= higashiBudget.triangles);
+assert.ok(higashiPrimitives.length > 0 && higashiPrimitives.length <= higashiBudget.meshes);
+assert.ok(higashiModel.buffers.every(buffer => buffer.uri === undefined));
+assert.equal(higashiModel.images?.length ?? 0, 0, "Higashi model uses vertex colors without photo textures");
+authoredModels.set(`station/${higashiAsset.file}`, higashiAsset.sha256);
 for (const cell of district.tiles) {
   assert.match(cell.file, /^r[0-7]-c[0-7]\.glb$/);
   authoredModels.set("station/district/" + cell.file, cell.sha256);
 }
-assert.equal(authoredModels.size, 67, "Station, castle, street kit, and 64 distinct district cells");
+assert.equal(authoredModels.size, 68, "JR station, Higashi-Okazaki, castle, street kit, and 64 distinct district cells");
 let publicFiles = 0;
 async function auditPublic(directory, prefix = "") {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -247,6 +270,7 @@ console.log(JSON.stringify({
   building: { tiles: building.tiles.length, triangles: buildingTriangles, vertices: buildingVertices, bytes: buildingBytes, maxAssetBytes: maxBuildingAssetBytes, maxQuantizationErrorMeters, normalizedNormalLength: [minNormalLength, maxNormalLength] },
   terrain: { tiles: terrain.tiles.length, triangles: terrainTriangles, geometryBytes: terrainBytes, photoBytes, publicTemplateY: 0, heightMode: terrain.heightMode, publiclyPackagedDem: false },
   castle: { bytes: castle.length, triangles: castleTriangles, draws: castleDraws, decodedTextureBytes: castleDecodedBytes },
+  higashi: { bytes: higashi.length, triangles: higashiTriangles, draws: higashiPrimitives.length },
   publicFiles,
   auditedPublicRoot: fileURLToPath(publicRoot),
 }));

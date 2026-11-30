@@ -115,7 +115,7 @@ test("primary button surfaces have deliberate gaps, larger physical targets, and
   f.cleanup();
 });
 
-test("the region tab places the guide destination below the castle and gates it with map readiness", async () => {
+test("regional destinations fit the VR panel and are gated by map readiness", async () => {
   const f = fixture();
   assert.equal(f.panel.getState().actionRects["castle-guide"], undefined);
   f.setView({ regionReady: false });
@@ -125,14 +125,21 @@ test("the region tab places the guide destination below the castle and gates it 
   assert.equal(destination.w, 232);
   assert.equal(destination.h, 110);
   assert.ok(destination.y > rects.castle.y + rects.castle.h);
+  assert.ok(rects.higashi.y > destination.y + destination.h);
+  assert.ok(rects["higashi-river"].y > rects.higashi.y + rects.higashi.h);
+  assert.ok(rects["higashi-river"].y + rects["higashi-river"].h < rects.return.y);
   assert.equal(f.panel.actionAt(...f.center("castle-guide")), null);
   assert.equal(await f.panel.activate("castle-guide"), false);
+  assert.equal(await f.panel.activate("higashi"), false);
   f.setView({ regionReady: true });
   f.panel.update({ hoveredHands: { left: "castle-guide", right: "castle" }, time: 1500 });
   assert.deepEqual(f.panel.getState().hoveredActions, ["castle-guide", "castle"]);
   assert.equal(f.panel.actionAt(...f.center("castle-guide")), "castle-guide");
   assert.equal(await f.panel.activate("castle-guide", { handedness: "left" }), true);
   assert.equal(f.calls.at(-1).action, "castle-guide");
+  assert.equal(f.panel.actionAt(...f.center("higashi")), "higashi");
+  assert.equal(await f.panel.activate("higashi"), true);
+  assert.equal(f.calls.at(-1).action, "higashi");
   assert.equal(f.panel.actionAt(...f.center("return")), "return");
   f.cleanup();
 });

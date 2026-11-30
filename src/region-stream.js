@@ -5,6 +5,7 @@ import { createFieldBuildingMaterial,decorateBuildingGeometry } from "./field-st
 import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terrain-boundary.js";
 import { applyCityGroundMaterial } from './city-surface-map.js';
 import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
+import { keepHigashiProxyRaycast, prepareHigashiPlaceholder, setHigashiPlaceholderHidden } from "./higashi-survey.js";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TERRAIN_TEXTURE_BYTES = 32 * 1024 * 1024;
@@ -96,6 +97,7 @@ export function createRegionStreamer(THREE, parentGroup, {
   let requested = 0;
   let coreLoop = null;
   let castleReplacementVisible = false;
+  let higashiReplacementVisible = false;
   const resident = new Map();
   const loading = new Map();
   const negativeCache = new Map();
@@ -279,6 +281,8 @@ export function createRegionStreamer(THREE, parentGroup, {
       if (!live(task)) return;
       const castlePlaceholder = tile.type === "building" && prepareCastlePlaceholder(geometry, tile);
       if (castlePlaceholder && castleReplacementVisible) setCastlePlaceholderHidden(geometry, true);
+      const higashiPlaceholder = prepareHigashiPlaceholder(geometry, tile);
+      if (higashiPlaceholder && higashiReplacementVisible) setHigashiPlaceholderHidden(geometry, higashiPlaceholder, true);
       let heightStats = null;
       if (tile.type === "terrain" && tile.heightMode === "live-gsi-dem") {
         heightStats = await heightLoader(THREE, geometry, tile, { signal: task.controller.signal, fetchImpl });
@@ -319,6 +323,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       if(tile.type==='terrain'&&citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,fieldUniform);
       const mesh = new THREE.Mesh(geometry, material);
       if (castlePlaceholder) keepCastleProxyRaycast(mesh);
+      if (higashiPlaceholder) keepHigashiProxyRaycast(mesh, higashiPlaceholder);
       let seam=null;
       if(seamTriangles){
         const seamGeometry=new THREE.BufferGeometry();
@@ -338,7 +343,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       parentGroup.add(mesh);
       const geometryBytes = (tile.format === "region-building-v1"
         ? tile.vertices * 15 + tile.indices * 4 : tile.bytes) + (geometry.attributes.fieldColor?.array.byteLength ?? 0);
-      resident.set(tile.id, { mesh, seam, castlePlaceholder, type: tile.type, triangles: tile.triangles+seamTriangles,
+      resident.set(tile.id, { mesh, seam, castlePlaceholder, higashiPlaceholder, type: tile.type, triangles: tile.triangles+seamTriangles,
         bytes: tile.bytes, geometryBytes:geometryBytes+(seamData?.positions.length??0)*4*8/3, textureBytes: decodedBytes });
       if (tile.type === "building") buildingRevision++;
       geometry = map = material = null;
@@ -436,8 +441,10 @@ export function createRegionStreamer(THREE, parentGroup, {
   }
 
   function getState() {
+    const higashiMaskedTriangles = higashiReplacementVisible ?
+      [...resident.values()].reduce((count, entry) => count + entry.higashiPlaceholder / 3, 0) : 0;
     return {
-      resident: resident.size, loading: loading.size, errors, ...totals(),
+      resident: resident.size, loading: loading.size, errors, higashiMaskedTriangles, ...totals(),
       requested, totalAvailable: tiles.size, loadedIds: [...resident.keys()],
       loadingIds: [...loading.keys()], wantedIds: [...wanted], lastError, qualityId,
       bounds: bounds ? [...bounds] : null,
@@ -474,7 +481,16 @@ export function createRegionStreamer(THREE, parentGroup, {
       buildingRevision++;
     }
   }
-  return { setManifest, setCoreTerrain, update, getState, setCastleReplacement,
+  function setHigashiReplacement(visible) {
+    if (visible === higashiReplacementVisible) return;
+    higashiReplacementVisible = visible;
+    for (const entry of resident.values()) {
+      if (!entry.higashiPlaceholder) continue;
+      setHigashiPlaceholderHidden(entry.mesh.geometry, entry.higashiPlaceholder, visible);
+      buildingRevision++;
+    }
+  }
+  return { setManifest, setCoreTerrain, update, getState, setCastleReplacement, setHigashiReplacement,
     hasBuilding: id => resident.get(id)?.type === "building",
     getBuildingRevision: () => buildingRevision,
     getGroundMeshes: () => [...resident.values()].filter((entry) => entry.type === "terrain").map((entry) => entry.mesh),
