@@ -204,6 +204,54 @@ test("authenticated APIs enforce Origin, CSRF, teacher role and world membership
   await assert.rejects(handleSchoolRequest(s.request(`/api/worlds/${world.id}/socket`, student, null, { headers: { Upgrade: "websocket", Origin: "https://evil.example" } }), s.env, s.dependencies), (error) => error.code === "invalid_origin");
   s.sqlite.close();
 });
+test("teacher and student can save new hair, clothes and skirts and peers receive the exact design", async (t) => {
+  const s = await setup();
+  t.after(() => s.sqlite.close());
+  const teacher = await s.user("style-teacher", "teacher"), student = await s.user("style-student");
+  const world = await createWorld(s.db, teacher, {}, s.now());
+  await joinWorld(s.db, student, world.join_code, s.now());
+  const { socket: teacherSocket } = await s.connect(world.id, teacher);
+  const { socket: studentSocket } = await s.connect(world.id, student);
+
+  const legacy = {
+    hairStyle: "bob", face: "smile", outfit: "jacket",
+    accessory: "glasses", skinTone: "sand", hairColor: "ink",
+  };
+  const request = (path, person, data = null, options) =>
+    handleSchoolRequest(s.request(path, person, data, options), s.env, s.dependencies);
+  const edit = (person, update) => request("/api/avatar", person, update, { method: "PATCH" });
+
+  assert.deepEqual((await (await edit(teacher, { design: legacy })).json()).user.design, legacy);
+  assert.deepEqual((await (await edit(teacher, { design: { ...legacy, bottom: "classic" } })).json()).user.design, legacy);
+  const examples = [
+    { person: teacher, observer: studentSocket, design: { ...legacy, hairStyle: "undercut", outfit: "techwear", bottom: "pleated" } },
+    { person: student, observer: teacherSocket, design: { ...legacy, hairStyle: "braids", outfit: "cardigan", bottom: "aline" } },
+  ];
+  for (const { person, observer, design } of examples) {
+    const before = observer.messages.length;
+    const saved = await edit(person, { design });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json()).user.design, design);
+    const live = observer.messages.slice(before).findLast(packet => packet.type === "participants");
+    assert.deepEqual(live?.participants.find(participant => participant.id === person.id)?.design, design);
+    assert.deepEqual((await (await edit(person, { color: "#42688c" })).json()).user.design, design);
+    await assert.rejects(edit(person, { design: { ...design, bottom: "unknown" } }),
+      error => error.code === "invalid_avatar_design");
+    const session = await createSession(s.db, person.id, s.now());
+    const renewed = { ...person, cookie: "__Host-school-session=" + session.token };
+    const restored = (await (await request("/api/session", renewed)).json()).user;
+    assert.equal(restored.id, person.id);
+    assert.equal(restored.role, person.role);
+    assert.deepEqual(restored.design, design);
+  }
+
+  assert.equal((await (await edit(student, { design: null })).json()).user.design, undefined);
+  const live = teacherSocket.messages.findLast(packet => packet.type === "participants");
+  const reset = live?.participants.find(participant => participant.id === student.id);
+  assert.equal(reset?.id, student.id);
+  assert.equal(reset.design, undefined);
+});
+
 test("31 logical authenticated connections, 32nd identity refusal, room isolation and duplicate identity race", async () => {
   const s = await setup(), teacher = await s.user("teacher", "teacher"), world = await createWorld(s.db, teacher, {}, s.now());
   await s.connect(world.id, teacher);

@@ -5,7 +5,10 @@ import { explainSchoolError } from "./school-ui.js";
 import { createSTLRenderSurface as createRenderSurface } from "./stl-thumbnail.js";
 import "./avatar-editor.css";
 
-const fieldLabels = { hairStyle: "髪型", face: "顔・表情", outfit: "服装", accessory: "小物", skinTone: "肌の色", hairColor: "髪の色" };
+const fieldLabels = {
+  outfit: "トップス・服装", bottom: "ボトムス", hairStyle: "髪型", hairColor: "髪の色",
+  face: "顔・表情", accessory: "小物", skinTone: "肌の色",
+};
 const standardColor = "#4a90e2";
 const sameDesign = (a, b) => avatarDesignFields.every(field => a?.[field] === b?.[field]);
 
@@ -51,9 +54,9 @@ export function createAvatarEditor(THREE, { renderer, client, onBeforeOpen }) {
   const previewCanvas = $("avatar-preview"), parts = $("avatar-parts");
   let user, initial, busy = false, back = false, preview, viewFrame = 0, sampleFrame = 0, samplesFor, opening = 0;
 
-  const inputs = Object.fromEntries(avatarDesignFields.map(field => {
+  const inputs = Object.fromEntries(Object.entries(fieldLabels).map(([field, text]) => {
     const label = document.createElement("label"), title = document.createElement("strong"), select = document.createElement("select");
-    label.className = "avatar-field"; title.textContent = fieldLabels[field]; select.id = `avatar-${field}`;
+    label.className = "avatar-field"; title.textContent = text; select.id = `avatar-${field}`;
     for (const [id, text] of avatarOptions[field]) select.append(new Option(text, id));
     label.append(title, select); parts.insertBefore(label, shirt.parentElement);
     return [field, select];
@@ -77,11 +80,11 @@ export function createAvatarEditor(THREE, { renderer, client, onBeforeOpen }) {
   }
   function apply({ color, design }) {
     shirt.value = color;
-    for (const field of avatarDesignFields) inputs[field].value = (design ?? defaultAvatarDesign)[field];
+    for (const field of avatarDesignFields) inputs[field].value = design?.[field] ?? defaultAvatarDesign[field];
   }
   function draft() {
     const design = Object.fromEntries(avatarDesignFields.map(field => [field, inputs[field].value]));
-    return { name: name.value.trim(), color: shirt.value, design: sameDesign(design, defaultAvatarDesign) ? null : design };
+    return { name: name.value.trim(), color: shirt.value, design: sameDesign(design, defaultAvatarDesign) ? null : avatarDesign(design) };
   }
   function sync() {
     if (!dialog.open || !initial) return;
