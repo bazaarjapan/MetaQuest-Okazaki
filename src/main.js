@@ -499,7 +499,11 @@ schoolClient.subscribePunch(({ actorId, targetId }) => {
   if (ownAction) ownAvatar.startPunch(time);
   if (ownHit) ownAvatar.startHit(time);
   presence.playPunch(actorId, targetId, time);
-  if (state.xr || (!ownAction && !ownHit)) return;
+  if (!ownAction && !ownHit) return;
+  const canHear = state.xr ? renderer.xr.getSession()?.visibilityState === "visible" &&
+    !xrExitPending && !pendingXRView : document.hasFocus() && !xrEntering;
+  if (canHear) movementAudio.playPunch(Boolean(targetId));
+  if (state.xr) return;
   clearTimeout(punchFeedbackTimer);
   avatarPunchFeedback.hidden = false;
   avatarPunchFeedback.textContent = ownHit ? "パンチが当たりました" : targetId ? "ヒット！" : "パンチ";
@@ -537,7 +541,7 @@ schoolClient.subscribe((next, event) => {
   if (event === "pose") return;
   if (previous.connection === "connected" && (next.connection !== "connected" ||
       previous.world?.id !== next.world?.id || previous.restoreCommit !== next.restoreCommit)) {
-    ownAvatar.clearPunches(); hidePunchFeedback();
+    ownAvatar.clearPunches(); movementAudio.stopPunch(); hidePunchFeedback();
   }
   stationLandmark.setWorks(next.objects);
   $("#open-workshop").textContent = next.user && next.world ? "自分のSTL作品" : "STL作品（ログイン）";
