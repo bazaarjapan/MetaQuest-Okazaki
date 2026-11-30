@@ -282,6 +282,7 @@ export function createRegionStreamer(THREE, parentGroup, {
     base.computeVertexNormals();
     const footing = new THREE.Mesh(base, new THREE.MeshStandardMaterial({ color: 0x908a7c, roughness: 1 }));
     footing.name = name;
+    footing.userData.regionType = "building";
     footing.visible = visible;
     mesh.add(footing);
     return footing;

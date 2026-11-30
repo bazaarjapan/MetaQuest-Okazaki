@@ -139,8 +139,10 @@ test("streamed school-area footings participate in camera rays and respect the c
     assert.equal(ray.intersectObjects(streamer.getMeshes(), false).length, 0);
     const hits = ray.intersectObjects(streamer.getCameraMeshes(), false);
     assert.ok(hits.length > 0 && Math.abs(hits[0].point.z + 2356.12) < .01);
+    assert.equal(hits[0].object.userData.regionType, "building", "the footing also occludes world interactions");
     const fallback = streamer.getMeshes()[0].getObjectByName("okasho-campus-fallback-footings");
     assert.ok(fallback?.visible && streamer.getCameraMeshes().includes(fallback));
+    assert.equal(fallback.userData.regionType, "building");
     const fallbackRay = new THREE.Raycaster(new THREE.Vector3(2050, 20.18, -2379), new THREE.Vector3(0, 0, -1), 0, 6);
     assert.ok(fallbackRay.intersectObject(fallback, false).length > 0);
     const reserved = tile.triangles + (footings(tile).length + footings(tile, { fallback: true }).length) / 9;

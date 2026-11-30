@@ -298,7 +298,7 @@ const workshop = createWorkshop(THREE, { scene, renderer, domElement: renderer.d
   onRequireLogin: () => schoolUI?.open(),
   onChange: () => { renderer.shadowMap.needsUpdate = true; } });
 const hotbar = createHotbar({ workshop, getUser: () => schoolState.user, scene, camera, canvas: renderer.domElement,
-  getEnvironment: stlPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getMeshes().filter(mesh=>mesh.userData.regionType==='building')],
+  getEnvironment: stlPlacementEnvironment, getObstacles: () => [...city.children.filter(mesh=>mesh!==terrainMesh), ...regionStreamer.getCameraMeshes().filter(mesh=>mesh.userData.regionType==='building')],
   pickAvatar: (ray) => presence.pickAvatar(ray, { position: userPosition().toArray(), yaw: playerYaw() }),
   onPunch: (targetId) => punch(false, targetId),
   isXR: () => state.xr, isXRPending: () => xrEntering || creative?.getState().suspendedXR, menu: adaptiveUi,
