@@ -20,11 +20,12 @@
 #avatar-fields { border: 0; min-width: 0; margin: 0; padding: 0; }
 #avatar-fields legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #avatar-fields h3 { margin: 0 0 8px; font-size: 15px; }
+#avatar-fields #avatar-presets-title { margin-top: 18px; }
 #avatar-presets { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 7px; }
 .avatar-preset { display: grid; justify-items: center; align-content: start; gap: 3px; min-width: 0; border-color: #c5d8d2; padding: 4px 2px 6px; font-size: 11px; line-height: 1.2; background: #fff; }
 .avatar-preset[aria-pressed=true] { background: #e3f6ec; border-color: #18735d; box-shadow: inset 0 0 0 1px #18735d; }
 .avatar-preset canvas { width: 100%; max-width: 68px; height: 61px; object-fit: contain; background: #e5efeb; border-radius: 6px; }
-.avatar-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 15px 0 5px; }
+.avatar-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 #avatar-fields .avatar-detail-heading h3 { margin: 0; }
 #avatar-standard { min-height: 32px; padding: 4px 8px; font-size: 11px; }
 #avatar-parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
@@ -33,6 +34,9 @@
 #avatar-status[data-error=true] { color: #a32832; }
 #avatar-save { background: #176457; border-color: #176457; color: #fff; white-space: nowrap; min-height: 42px; }
 #avatar-save:hover:not(:disabled) { background: #0d5145; }
+@media (min-width: 601px) and (min-height: 620px) {
+  .avatar-identity { position: sticky; top: 0; }
+}
 @media (max-width: 740px) {
   .avatar-layout { gap: 14px; padding: 14px; }
   #avatar-presets { grid-template-columns: repeat(4, minmax(0,1fr)); }
@@ -45,4 +49,5 @@
   .avatar-identity { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr); align-items: center; }
   #avatar-preview { max-height: 160px; object-fit: contain; }
   #avatar-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .avatar-field :is(input, select) { min-height: 44px; }
 }

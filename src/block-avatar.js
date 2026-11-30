@@ -58,6 +58,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   }
   const leftLeg = block("left-leg", [0.22, 0.76, 0.27], [-0.145, 0.38, 0], 0x33455d);
   const rightLeg = block("right-leg", [0.22, 0.76, 0.27], [0.145, 0.38, 0], 0x33455d);
+  const limbs = { "left-arm": leftArm, "right-arm": rightArm, "left-leg": leftLeg, "right-leg": rightLeg };
   const hairSide = block("hair-side", [.12, .3, .45], [.19, .04, 0], 0x403631, head);
   const frontTrim = block("trim-front", [.56, .12, .016], [0, 1.08, -.158], 0xf5ba42);
   const backTrim = block("trim-back", [.56, .12, .016], [0, 1.08, .158], 0xf5ba42);
@@ -116,6 +117,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
   group.add(body);
   let motion = "idle";
   let appearance, design = avatarDesign(initialDesign), requestedDesign = initialDesign;
+  let skirt = false, legHeight = .76, legDepth = .27;
   let details = [], localDetails = [];
   // Remote avatars share one draw for their solid cubes. The detached cubes
   // retain their transforms for the same limb, head and clothing animation.
@@ -152,7 +154,7 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
     for (const detail of details) {
       if (distant && detail.close) continue;
       cubeMatrix.copy(detail.matrix);
-      if (detail.head) cubeMatrix.premultiply(head.matrix);
+      if (detail.parent !== body) cubeMatrix.premultiply(detail.parent.matrix);
       batch.setMatrixAt(count, cubeMatrix);
       if (batchDirty) batch.setColorAt(count, detail.color);
       count++;
@@ -172,6 +174,14 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
       appearance.skin = avatarOptions.skinTone.find(([id]) => id === design.skinTone)?.[2] ?? appearance.skin;
       appearance.hair = avatarOptions.hairColor.find(([id]) => id === design.hairColor)?.[2] ?? appearance.hair;
     }
+    const bottom = design?.bottom;
+    skirt = bottom === "pleated" || bottom === "aline";
+    if (skirt) appearance.trousers = bottom === "pleated" ? 0x292c43 : 0x47394b;
+    if (bottom === "cargo") appearance.trousers = 0x475244;
+    legHeight = skirt ? .56 : .76;
+    legDepth = skirt ? .22 : bottom === "cargo" ? .297 : .27;
+    const legWidth = skirt ? .184 : bottom === "cargo" ? .229 : .22;
+    for (const leg of [leftLeg, rightLeg]) leg.scale.set(legWidth, legHeight, legDepth);
     face.material.color.set(appearance.skin);
     hair.material.color.set(appearance.hair);
     leftLeg.material.color.set(appearance.trousers);
@@ -187,7 +197,8 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
       trim.position.x = appearance.pattern === 2 ? .12 : 0;
     }
     details = design ? avatarDetailBlocks(design, appearance).map(detail => ({
-      head: detail.head, close: detail.close, color: new THREE.Color(detail.color),
+      parent: detail.head ? head : limbs[detail.target] ?? body,
+      close: detail.close, color: new THREE.Color(detail.color),
       matrix: new THREE.Matrix4().makeRotationZ(detail.angle)
         .scale(new THREE.Vector3(...detail.size)).setPosition(...detail.position),
     })) : [];
@@ -196,9 +207,8 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
       if (capacity > batch.instanceMatrix.count) makeBatch(capacity);
     } else {
       clearLocalDetails();
-      for (const parent of [head, body]) {
-        const parts = details.filter(detail => detail.head === (parent === head));
-        if (!parts.length) continue;
+      for (const parent of new Set(details.map(detail => detail.parent))) {
+        const parts = details.filter(detail => detail.parent === parent);
         const mesh = new THREE.InstancedMesh(geometry, material(0xffffff, "blocks"), parts.length);
         mesh.name = "avatar-design-details";
         parts.forEach(({ matrix, color }, index) => { mesh.setMatrixAt(index, matrix); mesh.setColorAt(index, color); });
@@ -245,13 +255,21 @@ export function createBlockAvatar(THREE, { color = 0x367fab, identity = null, de
     previousStance = stance;
     previousPitch = head.rotation.x;
     const airborne = !distant && (motion === "glide" || motion === "boost");
+    const run = motion === "run";
     const swing = !distant && (motion === "walk" || motion === "run") && Number.isFinite(time) ?
-      Math.sin(time * (motion === "run" ? 14 : 9)) * (motion === "run" ? .75 : .35) : 0;
+      Math.sin(time * (run ? 14 : 9)) * (run ? .75 : .35) : 0;
+    const legSwing = skirt ? swing * .63 : swing;
     body.rotation.x = airborne ? -1.05 : 0;
-    leftLeg.rotation.x = rightArm.rotation.x = swing;
-    rightLeg.rotation.x = leftArm.rotation.x = -swing;
+    leftLeg.rotation.x = legSwing;
+    rightLeg.rotation.x = -legSwing;
+    rightArm.rotation.x = swing;
+    leftArm.rotation.x = -swing;
     // Rotating a box around its centre can dip a corner below the foot plane.
-    for(const leg of [leftLeg,rightLeg])leg.position.y=-.62+Math.max(0,.38*Math.abs(Math.cos(leg.rotation.x))+.135*Math.abs(Math.sin(leg.rotation.x))-.38);
+    const halfLegHeight = legHeight / 2;
+    for (const leg of [leftLeg, rightLeg]) {
+      const verticalRadius = halfLegHeight * Math.abs(Math.cos(leg.rotation.x)) + legDepth / 2 * Math.abs(Math.sin(leg.rotation.x));
+      leg.position.y = halfLegHeight - 1 + Math.max(0, verticalRadius - halfLegHeight);
+    }
     leftArm.rotation.z = airborne ? -.35 : 0; rightArm.rotation.z = airborne ? .35 : 0;
     wings.forEach(({hinge, inner, sign}) => {
       hinge.visible = !distant;
