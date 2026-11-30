@@ -42,12 +42,43 @@ function makeFootstep(context, running, right) {
   }
   return buffer;
 }
+
+function makePunchSound(context, hit) {
+  const rate = context.sampleRate;
+  const swingDuration = .145, contactDelay = .11, contactDuration = .145;
+  const duration = hit ? contactDelay + contactDuration : swingDuration;
+  const buffer = context.createBuffer(1, Math.ceil(rate * duration), rate);
+  const samples = buffer.getChannelData(0);
+  const airLow = 1 - Math.exp(-2 * Math.PI * 450 / rate);
+  const airHigh = 1 - Math.exp(-2 * Math.PI * 2300 / rate);
+  let low = 0, high = 0;
+  for (let i = 0; i < Math.floor(rate * swingDuration); i++) {
+    const t = i / rate, arc = Math.sin(Math.PI * t / swingDuration);
+    const grit = Math.random() * 2 - 1;
+    low += airLow * (grit - low);
+    high += airHigh * (grit - high);
+    const glide = Math.sin(2 * Math.PI * (340 * t - 470 * t * t));
+    samples[i] = arc * arc * (.53 * (high - low) + .07 * glide);
+  }
+  if (hit) {
+    const contact = Math.round(rate * contactDelay);
+    for (let i = contact; i < samples.length; i++) {
+      const t = (i - contact) / rate;
+      const pop = (1 - Math.exp(-t * 680)) * Math.exp(-t * 52);
+      const chime = Math.sin(2 * Math.PI * (104 * t + 1.5 * (1 - Math.exp(-t * 58))));
+      const click = Math.sin(2 * Math.PI * 720 * t) * Math.exp(-t * 105);
+      samples[i] += pop * (.55 * chime + .23 * click) * Math.min(1, (contactDuration - t) / .012);
+    }
+  }
+  return buffer;
+}
 export function createMovementAudio({storage=null,eventTarget=globalThis.window,isAllowed=()=>true,
   contextFactory=()=>new(globalThis.AudioContext??globalThis.webkitAudioContext)()}={}) {
   let settings=readSoundSettings(storage),context=null,master,engineGain,humGain,filter,noise,oscillator,noiseBuffer;
+  let punchGain, punchBuffers, currentPunch = null, punches = 0, lastPunchEffect = null;
   let stepBuffers, currentStep = null, remainingStride = firstStepDistance;
   let lastPosition=null,lastTime=null,lastGrounded=false,steps=0,jetGain=0,mode='silent',gait=null,disposed=false,unlocking=null;
-  function stop(){
+  function stopMovement(){
     jetGain=0;mode='silent';gait=null;remainingStride=firstStepDistance;
     lastPosition=null;lastTime=null;lastGrounded=false;
     if(context){
@@ -57,12 +88,25 @@ export function createMovementAudio({storage=null,eventTarget=globalThis.window,
       currentStep?.stop();currentStep=null;
     }
   }
+  function stopPunch() {
+    if (!currentPunch) return;
+    const source = currentPunch;
+    currentPunch = null;
+    source.onended = null;
+    try { source.stop(); } catch { /* The audio context may have closed. */ }
+    source.disconnect();
+  }
+  function stop() { stopMovement(); stopPunch(); }
   async function unlock(){
     if(disposed||!settings.enabled||!isAllowed())return false;
     if(unlocking)return unlocking;
     unlocking=Promise.resolve().then(async()=>{try{
+      if(disposed||!settings.enabled||!isAllowed())return false;
       if(!context){
         context=contextFactory();master=context.createGain();master.gain.value=0;master.connect(context.destination);
+        // Movement fades to silence when the player stops. Punch effects use
+        // the same context and volume through their own always-available gain.
+        punchGain=context.createGain();punchGain.gain.value=settings.volume;punchGain.connect(context.destination);
         engineGain=context.createGain();engineGain.gain.value=0;engineGain.connect(master);
         humGain=context.createGain();humGain.gain.value=0;humGain.connect(master);
         noiseBuffer=context.createBuffer(1,context.sampleRate*2,context.sampleRate);const samples=noiseBuffer.getChannelData(0);let brown=0;
@@ -71,10 +115,12 @@ export function createMovementAudio({storage=null,eventTarget=globalThis.window,
           walk: [makeFootstep(context, false, false), makeFootstep(context, false, true)],
           run: [makeFootstep(context, true, false), makeFootstep(context, true, true)],
         };
+        punchBuffers = { swing: makePunchSound(context, false), hit: makePunchSound(context, true) };
         noise=context.createBufferSource();noise.buffer=noiseBuffer;noise.loop=true;filter=context.createBiquadFilter();filter.type='lowpass';filter.frequency.value=900;noise.connect(filter);filter.connect(engineGain);noise.start();
         oscillator=context.createOscillator();oscillator.type='sine';oscillator.frequency.value=55;oscillator.connect(humGain);oscillator.start();
       }
-      if(context.state==='suspended')await context.resume();return context.state==='running';
+      if(context.state==='suspended')await context.resume();
+      return !disposed&&settings.enabled&&isAllowed()&&context?.state==='running';
     }catch{try{await context?.close();}catch{}context=null;return false;}}).finally(()=>{unlocking=null;});return unlocking;
   }
   function footstep(currentGait){
@@ -87,14 +133,37 @@ export function createMovementAudio({storage=null,eventTarget=globalThis.window,
     };
     source.start();currentStep=source;steps++;
   }
+  function playPunch(hit) {
+    if (disposed || !settings.enabled || settings.volume === 0 || !isAllowed() || context?.state !== 'running' || !punchBuffers) return false;
+    stopPunch();
+    const effect = hit ? 'hit' : 'swing';
+    const source = context.createBufferSource();
+    source.buffer = punchBuffers[effect];
+    source.connect(punchGain);
+    source.onended = () => {
+      source.disconnect();
+      if (currentPunch === source) currentPunch = null;
+    };
+    try { source.start(); }
+    catch { source.disconnect(); return false; }
+    currentPunch = source;
+    punches++;
+    lastPunchEffect = effect;
+    return true;
+  }
   const gesture=e=>{if(e.isTrusted)void unlock();};
   eventTarget?.addEventListener('pointerdown',gesture,{capture:true});eventTarget?.addEventListener('keydown',gesture,{capture:true});eventTarget?.addEventListener('blur',stop);
   return {
-    unlock,
-    setSettings(value){settings={enabled:Boolean(value.enabled??settings.enabled),volume:Math.max(0,Math.min(1,Number.isFinite(value.volume)?value.volume:settings.volume))};try{storage?.setItem(KEY,JSON.stringify(settings));}catch{}if(!settings.enabled||settings.volume===0)stop();},
+    unlock, playPunch, stopPunch,
+    setSettings(value){
+      settings={enabled:Boolean(value.enabled??settings.enabled),volume:Math.max(0,Math.min(1,Number.isFinite(value.volume)?value.volume:settings.volume))};
+      try{storage?.setItem(KEY,JSON.stringify(settings));}catch{}
+      if(context&&punchGain)punchGain.gain.setValueAtTime(settings.enabled?settings.volume:0,context.currentTime);
+      if(!settings.enabled||settings.volume===0)stop();
+    },
     update({time,position,active,grounded=false,flying=false,boosting=false,gait:requestedGait}){
       if (!active || !settings.enabled || !settings.volume || disposed) {
-        if (lastPosition) stop();
+        if (lastPosition) stopMovement();
         return;
       }
       const dt = lastTime === null ? 0 : (time - lastTime) / 1000;
@@ -126,7 +195,7 @@ export function createMovementAudio({storage=null,eventTarget=globalThis.window,
       } else remainingStride = firstStepDistance;
     },
     stop,
-    getState:()=>({...settings,unlocked:Boolean(context),contextState:context?.state??'locked',steps,jetGain,mode,gait}),
+    getState:()=>({...settings,unlocked:Boolean(context),contextState:context?.state??'locked',steps,jetGain,mode,gait,punches,lastPunchEffect}),
     dispose(){disposed=true;stop();eventTarget?.removeEventListener('pointerdown',gesture,{capture:true});eventTarget?.removeEventListener('keydown',gesture,{capture:true});eventTarget?.removeEventListener('blur',stop);noise?.stop();oscillator?.stop();void context?.close();}
   };
 }
