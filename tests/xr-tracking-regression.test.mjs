@@ -160,3 +160,18 @@ test("A with no safe landing leaves pose and paused flight unchanged", () => {
   f.step(f.pose,2600);
   assert.equal(f.scope.xrGround.message,"");
 });
+
+test("walking from outside the fallback bounds does not snap to the boundary", () => {
+  const f = fixture();
+  f.rig.position.set(0,16.5,350);
+  Object.assign(f.scope.xrGround,{mode:"walk",floor:16.5});
+  f.scope.terrainOnlySample = () => 16.5;
+  const right = f.sources[1].gamepad;
+  right.axes[3] = 1;
+  f.step();
+  assert.equal(f.rig.position.z,350);
+  right.axes[3] = -1;
+  f.step();
+  assert.ok(Math.abs(f.rig.position.z - (350 - .043)) < 1e-8);
+  assert.equal(f.rig.position.y,16.5);
+});

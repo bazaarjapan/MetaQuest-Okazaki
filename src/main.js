@@ -1646,12 +1646,16 @@ function xrMove(dt, now, viewerTransform) {
   const horizontal = target.x !== viewer.x || target.z !== viewer.z;
   if (!rise && !horizontal) { flight.verticalSpeed = 0; return; }
   const previousHeight = rig.position.y, requestedHeight = previousHeight + rise * dt;
+  const { x: requestedX, z: requestedZ } = target;
   target.y = requestedHeight;
   constrainPosition(target);
+  // An already out-of-bounds viewer can move toward the play area at the
+  // chosen speed but must never snap to the boundary on stick input.
+  target.x = THREE.MathUtils.clamp(target.x, Math.min(viewer.x, requestedX), Math.max(viewer.x, requestedX));
+  target.z = THREE.MathUtils.clamp(target.z, Math.min(viewer.z, requestedZ), Math.max(viewer.z, requestedZ));
   // The city's flight control bounds include a 20m minimum. A floor-relative
   // Quest rig must be allowed below that altitude, while retaining the ceiling.
   target.y = Math.min(requestedHeight, target.y);
-  if (!horizontal) { target.x = viewer.x; target.z = viewer.z; }
   const floor = walking ? sampleXRWalkHeight(terrainOnlySample, viewer, target, xrGround.floor) :
     sampleXRFootHeight(terrainOnlySample, target.x, target.z);
   if (walking && floor === null) {
