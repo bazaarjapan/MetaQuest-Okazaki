@@ -45,6 +45,15 @@ export function constrainCreativeFeet(feet, constrainEye) {
 const movementCodes = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "Space",
   "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "KeyZ", "KeyX"]);
 
+const textEntrySelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]';
+function textEntry(target) {
+  return Boolean(target?.isContentEditable || target?.closest?.(textEntrySelector) || target?.matches?.(textEntrySelector));
+}
+export function blocksWorldKeyboard(event, activeElement) {
+  return Boolean(event?.defaultPrevented || event?.isComposing || event?.keyCode === 229 || event?.altKey || event?.metaKey ||
+    textEntry(event?.target) || textEntry(activeElement));
+}
+
 function editable(target) {
   return Boolean(target?.isContentEditable || target?.matches?.(
     'input,textarea,select,button,[contenteditable="true"],[role="textbox"]'));
@@ -220,7 +229,9 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
       return;
     }
     if (event.code === "Escape") { clearInput({ release: true }); return; }
-    if (!active() || inputBlocked(event) || !movementCodes.has(event.code)) return;
+    const focused = documentTarget?.activeElement;
+    if (!active() || !movementCodes.has(event.code) || dialogOpen() || blocksWorldKeyboard(event, focused) ||
+        focused?.matches?.("button") || (focused !== domElement && event.target?.matches?.("button"))) return;
     event.preventDefault?.();
     if (event.repeat || keys.has(event.code)) return;
     keys.add(event.code);
