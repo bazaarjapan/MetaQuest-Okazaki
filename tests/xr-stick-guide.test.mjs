@@ -61,6 +61,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.equal(state.free, true);
   assert.equal(state.redraws, initialRedraws + 1);
   assert.ok(!labels.includes("Bで再開"));
+  assert.ok(labels.includes("Aで地上へ"));
   const movingRedraws = state.redraws;
   guide.update({ visible: true, free: true, right: pad(-1, 0) }, 120);
   assert.equal(guide.getState().redraws, movingRedraws, "changing axes does not exceed 15 Hz");
@@ -73,4 +74,9 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   guide.update({ visible: true, free: false, right: pad(0, 0) }, 301);
   assert.equal(guide.getState().redraws, movingRedraws + 1);
   assert.ok(labels.includes("Bで再開"));
+  guide.update({ visible: true, free: true, groundMode: "walk", right: pad(0, 0) }, 400);
+  assert.ok(labels.includes("上で飛行へ"));
+  assert.ok(labels.includes("地上を歩行中"));
+  guide.update({ visible: true, free: true, groundMessage: "地面を確認できません", right: pad(0, 0) }, 500);
+  assert.ok(labels.includes("地面を確認できません"));
 });

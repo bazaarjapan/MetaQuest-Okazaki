@@ -22,7 +22,7 @@ function circle(ctx, x, y, radius) {
   ctx.arc(x, y, radius, 0, Math.PI * 2);
 }
 
-function drawCard(ctx, card, input, pausedHint) {
+function drawCard(ctx, card, input, hint, verticalLabel = card.vertical) {
   const { x, y, width, height } = card.rect;
   const accent = input.connected ? card.accent : "#acc1ca";
   ctx.beginPath();
@@ -61,16 +61,16 @@ function drawCard(ctx, card, input, pausedHint) {
   ctx.fillText(card.title, textX, y + 17);
   ctx.font = '600 16px system-ui, "Noto Sans JP", sans-serif';
   ctx.fillStyle = "#f3faff";
-  const firstLine = y + (pausedHint ? 39 : 44);
-  ctx.strokeText(card.vertical, textX, firstLine);
-  ctx.fillText(card.vertical, textX, firstLine);
+  const firstLine = y + (hint ? 39 : 44);
+  ctx.strokeText(verticalLabel, textX, firstLine);
+  ctx.fillText(verticalLabel, textX, firstLine);
   ctx.strokeText(card.horizontal, textX, firstLine + 21);
   ctx.fillText(card.horizontal, textX, firstLine + 21);
-  if (pausedHint) {
+  if (hint) {
     ctx.fillStyle = accent;
     ctx.font = '600 13px system-ui, "Noto Sans JP", sans-serif';
-    ctx.strokeText(pausedHint, textX, y + 81);
-    ctx.fillText(pausedHint, textX, y + 81);
+    ctx.strokeText(hint, textX, y + 81, width - 82);
+    ctx.fillText(hint, textX, y + 81, width - 82);
   }
 }
 
@@ -98,7 +98,7 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
   let input = { left: sample(null), right: sample(null) };
   let free = false, redraws = 0, previousKey = "", lastDraw = -Infinity;
 
-  function update({ visible, free: enabled, left, right } = {}, time = performance.now()) {
+  function update({ visible, free: enabled, left, right, groundMode, groundMessage = "" } = {}, time = performance.now()) {
     if (!visible) {
       if (mesh.visible) {
         mesh.visible = false;
@@ -112,12 +112,14 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
     mesh.visible = true;
     free = Boolean(enabled);
     input = { left: sample(left), right: sample(right) };
-    const key = [free, ...[input.left, input.right].flatMap(({ connected, axes }) =>
+    const walking = groundMode === "walk";
+    const rightHint = input.right.connected ?
+      groundMessage || (free ? (walking ? "地上を歩行中" : "Aで地上へ") : "Bで再開") : "右コントローラーを確認";
+    const key = [free, walking, rightHint, ...[input.left, input.right].flatMap(({ connected, axes }) =>
       [connected, ...axes.map(axis => Math.round(axis * 20))])].join(":");
     if (!opening && (key === previousKey || time - lastDraw < refreshInterval)) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawCard(ctx, cards.left, input.left);
-    const rightHint = input.right.connected ? (free ? "" : "Bで再開") : "右コントローラーを確認";
+    drawCard(ctx, cards.left, input.left, "", walking ? "上で飛行へ" : cards.left.vertical);
     drawCard(ctx, cards.right, input.right, rightHint);
     texture.needsUpdate = true;
     previousKey = key;

@@ -65,17 +65,17 @@
     release(hand, id);
     await wait(350);
   };
-  const pointReturn = async () => {
-    const panel = state().vrPanel, rect = panel?.actionRects?.return;
-    assert(panel?.visible && rect?.enabled, "central-return-action-available", panel);
+  const pointAt = async (action = "return") => {
+    const panel = state().vrPanel, rect = panel?.actionRects?.[action];
+    assert(panel?.visible && rect?.enabled, `central-${action}-action-available`, panel);
     const orientation = quaternion(device.quaternion);
     const local = [panel.position[0] + ((rect.x + rect.w / 2) / panel.canvas[0] - .5) * panel.size[0],
       panel.position[1] + (.5 - (rect.y + rect.h / 2) / panel.canvas[1]) * panel.size[1], panel.position[2] + .3];
     const origin = rotate(local, orientation), head = vector(device.position);
     device.controllers.right.position.set(...origin.map((value, index) => value + head[index]));
     device.controllers.right.quaternion.set(...orientation);
-    assert(await waitUntil(() => state().vrPanel.hovered === "return"),
-      "actual-head-relative-ray-hovers-central-return", state().vrPanel);
+    assert(await waitUntil(() => state().vrPanel.hovered === action),
+      `actual-head-relative-ray-hovers-central-${action}`, state().vrPanel);
   };
   const poseMatches = (actualPosition, actualQuaternion, expected) =>
     distance(actualPosition, expected?.position) < 0.35 && quaternionAngle(actualQuaternion, expected?.quaternion) < 0.1;
@@ -158,7 +158,9 @@
 
     // A non-starting-location view and a turned physical head catch east-reset,
     // eye-height offset and orientation-loss regressions across session changes.
-    await clickButton("right", "a-button");
+    if (!state().panelVisible) await clickButton("left", "x-button");
+    await pointAt("overview");
+    await clickButton("right", "trigger");
     if (!state().free) await clickButton("right", "b-button");
     device.controllers.right.updateAxes("thumbstick", 0.59, -0.59);
     await wait(900);
@@ -211,7 +213,7 @@
     assert(state().panelVisible && state().vrPanel.visible && state().vrPanel.actionRects.return?.enabled,
       "second-short-X-restores-central-return-after-resume", state().vrPanel);
     const beforeTrigger = state().vrReturn.view;
-    await pointReturn();
+    await pointAt();
     device.controllers.right.updateButtonValue("trigger", 1);
     await waitUntil(() => !state().xr);
     release("right", "trigger");
@@ -244,7 +246,7 @@
 
       if (cycle === 1) {
         if (!state().panelVisible) await clickButton("left", "x-button");
-        await pointReturn();
+        await pointAt();
         device.controllers.right.updateButtonValue("trigger", 1);
         await waitUntil(() => !state().xr);
         release("right", "trigger");
