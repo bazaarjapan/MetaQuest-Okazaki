@@ -186,7 +186,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     c.textAlign = "left"; c.fillStyle = "white"; c.font = "bold 30px sans-serif";
     c.fillText("岡崎まち フィールドノート", 40, 36, 650);
     c.font = "bold 23px sans-serif"; c.fillStyle = "#ffe1a9";
-    c.fillText(view.groundMessage || (view.groundMode === "walk" ? "歩行中 · 左スティック上で飛行" : "右手の A で地上へ"), 465, 36, 230);
+    c.fillText(view.groundMessage || (view.groundMode === "walk" ? "歩行中 · 左スティック上で飛行" : "左スティック下で着地"), 465, 36, 230);
     c.font = "bold 28px sans-serif"; c.fillStyle = "#b9f1dc";
     if (view.location) c.fillText(`現在地 · JR岡崎駅から ${view.location}`, 40, 76, 568);
     c.font='18px sans-serif';c.textAlign='right';c.fillStyle='#b4cdd3';

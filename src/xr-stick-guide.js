@@ -114,12 +114,12 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
     input = { left: sample(left), right: sample(right) };
     const walking = groundMode === "walk";
     const rightHint = input.right.connected ?
-      groundMessage || (free ? (walking ? "地上を歩行中" : "Aで地上へ") : "Bで再開") : "右コントローラーを確認";
+      (free ? groundMessage || (walking ? "地上を歩行中" : "") : "Bで再開") : "右コントローラーを確認";
     const key = [free, walking, rightHint, ...[input.left, input.right].flatMap(({ connected, axes }) =>
       [connected, ...axes.map(axis => Math.round(axis * 20))])].join(":");
     if (!opening && (key === previousKey || time - lastDraw < refreshInterval)) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawCard(ctx, cards.left, input.left, "", walking ? "上で飛行へ" : cards.left.vertical);
+    drawCard(ctx, cards.left, input.left, free && !walking ? "下で着地" : "", walking ? "上で飛行へ" : cards.left.vertical);
     drawCard(ctx, cards.right, input.right, rightHint);
     texture.needsUpdate = true;
     previousKey = key;

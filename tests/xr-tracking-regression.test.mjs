@@ -23,7 +23,7 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
     renderer:{xr:{getSession:()=>session}}, previousButtons:new Map(), flight:createFlightState(), xrFlightStart:navigation.createXRFlightStart(),
     temp:new THREE.Vector3(), ...navigation, ...ground, stickAxes,updateFlight,resetFlight,flightConfig,
     xrGround:ground.createXRGroundState(), terrainOnlySample:()=>null,
-    regionalPlacementEnvironment:()=>({error:"terrain unavailable"}),
+    regionalPlacementEnvironment:Object.assign(()=>({error:"terrain unavailable"}),{sampleBuildingHeight:()=>null}),
     vrWorkshop:{getState:()=>({picking:false})}, workshop:{group:{children:[]}},
     trackedControllerSource:controller=>controller.visible?controller.source:null,
     setFree:value=>{state.free=value;navigation.cancelXRFlightStart(scope.xrFlightStart);resetFlight(scope.flight);},
@@ -106,8 +106,8 @@ test("actual XR loop records horizontal gaze while paused before resuming with v
   assert.equal(f.rig.position.y,0);
 });
 
-test("A lands a paused Quest at actual viewer XZ and held sticks wait for neutral", () => {
-  const f = fixture({free:false});
+test("left stick descends at flight speed, then actual ground contact enables walking", () => {
+  const f = fixture();
   const pose = {...f.pose,position:{x:.3,y:1.6,z:-.5}};
   f.rig.position.set(5,40,8);
   f.rig.rotation.y = .42;
@@ -117,20 +117,24 @@ test("A lands a paused Quest at actual viewer XZ and held sticks wait for neutra
   f.scope.findXRLanding = (x,z) => {
     assert.equal(x,before.x);
     assert.equal(z,before.z);
-    return {x,z,floor:16.5,nearby:false};
+    return 16.5;
   };
   const [left,right] = f.sources.map(source => source.gamepad);
-  right.buttons[4].pressed = true;
-  right.axes[3] = left.axes[3] = -1;
+  left.axes[3] = 1;
+  f.step(pose);
+  assert.ok(Math.abs(f.rig.position.y - 39.94) < 1e-8);
+  assert.equal(f.scope.xrGround.mode,"flight");
+  f.rig.position.y = 16.55;
   f.step(pose);
   assert.equal(f.state.free,true);
   assert.equal(f.scope.xrGround.mode,"walk");
+  assert.equal(f.scope.xrGround.message,"着地 · スティックを離す");
   assert.equal(f.rig.position.y,16.5);
   assert.equal(f.rig.rotation.y,.42);
   assert.equal(viewer().x,before.x);
   assert.equal(viewer().z,before.z);
   assert.ok(Math.abs(viewer().y - 18.1) < 1e-8);
-  right.buttons[4].pressed = false;
+  right.axes[3] = -1;
   f.step(pose);
   assert.equal(f.scope.xrGround.mode,"walk");
   assert.equal(viewer().x,before.x);
@@ -148,17 +152,82 @@ test("A lands a paused Quest at actual viewer XZ and held sticks wait for neutra
   assert.ok(Math.abs(f.rig.position.y - 16.56) < 1e-8);
 });
 
-test("A with no safe landing leaves pose and paused flight unchanged", () => {
-  const f = fixture({free:false});
+test("descending with no verified terrain preserves altitude and flight mode", () => {
+  const f = fixture();
   f.rig.position.set(5,40,8);
-  f.sources[1].gamepad.buttons[4].pressed = true;
+  f.sources[0].gamepad.axes[3] = 1;
   f.step();
   assert.deepEqual(f.rig.position.toArray(),[5,40,8]);
-  assert.equal(f.state.free,false);
+  assert.equal(f.state.free,true);
   assert.equal(f.scope.xrGround.mode,"flight");
   assert.equal(f.scope.xrGround.message,"地面を確認できません");
+  f.sources[0].gamepad.axes[3] = 0;
   f.step(f.pose,2600);
   assert.equal(f.scope.xrGround.message,"");
+});
+
+test("right A keeps the original sightseeing viewpoint sequence, even while paused", () => {
+  const f = fixture({free:false});
+  f.scope.viewpoints = { overview: {}, east: {}, castle: {} };
+  f.state.current = "east";
+  f.scope.goTo = view => { f.visits.push(view); f.state.current = view; };
+  const a = f.sources[1].gamepad.buttons[4];
+  a.pressed = true;
+  f.step();
+  f.step();
+  a.pressed = false;
+  f.step();
+  a.pressed = true;
+  f.step();
+  assert.deepEqual(f.visits,["castle","overview"]);
+  assert.equal(f.rig.position.length(),0);
+  assert.equal(f.state.free,false);
+  assert.equal(f.scope.xrGround.mode,"flight");
+});
+
+test("level flight into gently rising ground walks from the actual contact point", () => {
+  const f = fixture();
+  f.rig.position.y = 16.17;
+  f.scope.terrainOnlySample = (_x,z) => 16 - z / 2;
+  f.scope.findXRLanding = (x,z) => ground.sampleXRFootHeight(f.scope.terrainOnlySample,x,z);
+  const right = f.sources[1].gamepad;
+  right.axes[3] = -1;
+  f.step();
+  assert.equal(f.scope.xrGround.mode,"walk");
+  assert.ok(f.rig.position.z < 0 && f.rig.position.z > -.12);
+  assert.ok(f.rig.position.y <= 16.17 && f.rig.position.y > 16.165);
+  const contact = f.rig.position.clone();
+  f.step();
+  assert.ok(f.rig.position.equals(contact));
+});
+
+test("a roof stops downward motion without causing walk or altitude snaps", () => {
+  const f = fixture();
+  f.scope.terrainOnlySample = () => 16.5;
+  f.scope.regionalPlacementEnvironment.sampleBuildingHeight = () => 25;
+  f.scope.findXRLanding = () => assert.fail("a roof must never count as ground contact");
+  f.rig.position.y = 25.02;
+  f.sources[0].gamepad.axes[3] = 1;
+  f.step();
+  f.step();
+  assert.equal(f.rig.position.y,25);
+  assert.equal(f.scope.xrGround.mode,"flight");
+  assert.equal(f.scope.xrGround.message,"建物を避けて着地");
+  f.sources[0].gamepad.axes[3] = -1;
+  f.step();
+  assert.ok(Math.abs(f.rig.position.y - 25.06) < 1e-8);
+});
+
+test("higher terrain streaming beneath a flight never pops the viewer upward", () => {
+  const f = fixture();
+  f.rig.position.y = 15;
+  f.scope.terrainOnlySample = () => 16.5;
+  f.scope.findXRLanding = () => assert.fail("below-ground descent never starts walking");
+  f.sources[0].gamepad.axes[3] = 1;
+  f.step();
+  assert.equal(f.rig.position.y,15);
+  assert.equal(f.scope.xrGround.mode,"flight");
+  assert.equal(f.scope.xrGround.message,"左スティックで上昇");
 });
 
 test("walking from outside the fallback bounds does not snap to the boundary", () => {

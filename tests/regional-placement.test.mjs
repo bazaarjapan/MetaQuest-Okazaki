@@ -30,7 +30,7 @@ test('multiple terrain tiles cover a footprint across a seam; holes still fail',
   assert.throws(()=>placementFootprint({...c,scale:[200,1,1]}));
 });
 test('STL preview uses loaded ground through buildings while navigation still requires building data',()=>{
-  const core={terrain:createSurfaceIndex(plane(0,0)),obstacles:[],bounds:[0,0,2,2],terrainMeshes:[]};
+  const core={terrain:createSurfaceIndex(plane(0,0)),obstacles:[createSurfaceIndex(plane(0,0,1,27))],bounds:[0,0,2,2],terrainMeshes:[]};
   const geom=new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(plane(999,999),3));
   const mesh=new THREE.Mesh(geom);mesh.userData={regionType:'terrain',regionTileId:'ground'};
   const building=new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(plane(1000.2,1000.2,.2,20),3)));
@@ -39,9 +39,13 @@ test('STL preview uses loaded ground through buildings while navigation still re
   const manifest={bounds:[990,990,1010,1010],tiles:[{id:'ground',type:'terrain',bounds:[999,999,1002,1002]},{id:'buildings',type:'building',bounds:[999,999,1002,1002]}]};
   const env=createRegionalPlacementEnvironment({getCore:()=>core,getManifest:()=>manifest,getMeshes:()=>meshes});
   const place=()=>validatePlacement(candidate,env(candidate,{includeBuildings:false}));
+  assert.equal(env.sampleBuildingHeight(.5,.5),27);
+  assert.equal(env.sampleBuildingHeight(1000.25,1000.25),null);
   assert.match(validatePlacement(candidate,env(candidate)).error,/still loading/);
   assert.equal(place().position[1],15);
   meshes=[mesh,building];assert.match(validatePlacement(candidate,env(candidate)).error,/overlaps/);
+  assert.equal(env.sampleBuildingHeight(1000.25,1000.25),20);
+  assert.equal(env.sampleBuildingHeight(1000,1000),null);
   assert.equal(place().position[1],15);
   meshes=[building];assert.equal(place().valid,false);
 });

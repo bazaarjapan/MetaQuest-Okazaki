@@ -1,4 +1,4 @@
-import {createSurfaceIndex,placementContains,placementFootprint,placementIntersects,terrainCoversBox} from './placement.js';
+import {createSurfaceIndex,placementContains,placementFootprint,placementIntersects,sampleSurfaceHeight,terrainCoversBox} from './placement.js';
 
 // Read only trusted, fully loaded meshes. Missing nearby buildings must never
 // mean "empty land" just because the renderer has not streamed them yet.
@@ -8,7 +8,7 @@ export function createRegionalPlacementEnvironment({getCore,getManifest,getMeshe
     if(!indexes.has(mesh.geometry))indexes.set(mesh.geometry,createSurfaceIndex(mesh.geometry.attributes.position.array,mesh.geometry.index?.array));
     return indexes.get(mesh.geometry);
   };
-  return (candidate,{includeBuildings=true}={})=>{
+  const environment=(candidate,{includeBuildings=true}={})=>{
     const core=getCore(),manifest=getManifest(),meshes=getMeshes();
     const terrainMeshes=[...core.terrainMeshes,...meshes.filter(m=>m.userData.regionType==='terrain')];
     const base={...core,obstacles:includeBuildings?core.obstacles:[],terrainMeshes};
@@ -26,4 +26,18 @@ export function createRegionalPlacementEnvironment({getCore,getManifest,getMeshe
       return {terrain:ground,obstacles,bounds:manifest.bounds,terrainMeshes};
     }catch(error){return {...base,error:error.message};}
   };
+  environment.sampleBuildingHeight=(x,z)=>{
+    let height=-Infinity;
+    const sample=surface=>{height=Math.max(height,sampleSurfaceHeight(surface,x,z)??-Infinity);};
+    for(const surface of getCore().obstacles)sample(surface);
+    for(const mesh of getMeshes()){
+      if(mesh.userData.regionType!=='building')continue;
+      const {geometry}=mesh;
+      if(!geometry.boundingBox)geometry.computeBoundingBox();
+      const {min,max}=geometry.boundingBox;
+      if(x>=min.x&&x<=max.x&&z>=min.z&&z<=max.z)sample(index(mesh));
+    }
+    return Number.isFinite(height)?height:null;
+  };
+  return environment;
 }

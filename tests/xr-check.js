@@ -50,10 +50,10 @@
   assert(s().xr && s().panelVisible && s().vrPanel.visible && s().vrPanel.panelCount === 1,
     "immersive-session-one-central-panel", s());
   await point("tab-observe");
-  await point("west");
+  await button("right", "a-button");
   assert(
     s().current === "west" && distance(s().head, [-70, 76, 10]) < 0.1,
-    "central-west-viewpoint-exact-position",
+    "A-next-viewpoint-exact-position",
     s().head,
   );
   await button("left", "y-button");

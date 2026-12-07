@@ -37,7 +37,7 @@ import { createTouchControls } from "./touch-controls.js";
 import { createVRFieldPanel, fieldRegionMapRect } from "./vr-field-panel.js";
 import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.js";
 import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart, pollXRFlightStart, neutralXRGamepad } from "./xr-navigation.js";
-import { createXRGroundState, findXRLanding, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
+import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
 import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
 import { createWorkshop } from "./workshop.js";
@@ -1510,28 +1510,21 @@ function justPressed(source, index) {
   previousButtons.set(key, value);
   return value && !last;
 }
-function landInXR(viewer, now) {
-  if (vrWorkshop.getState().picking) return;
-  if (xrGround.mode === "walk") {
-    if (!state.free) setFree(true, { preserveView: true });
-  } else {
-    const occupied = workshop.group.children.filter(mesh => !mesh.userData.isDraft)
-      .map(mesh => new THREE.Box3().setFromObject(mesh));
-    const landing = findXRLanding(viewer.x, viewer.z, regionalPlacementEnvironment, terrainOnlySample, occupied);
-    if (!landing) {
-      showXRGroundMessage(xrGround, "地面を確認できません", now);
-      return;
-    }
-    rig.position.x += landing.x - viewer.x;
-    rig.position.y = landing.floor;
-    rig.position.z += landing.z - viewer.z;
-    rig.updateMatrixWorld(true);
-    xrGround.mode = "walk";
-    xrGround.floor = landing.floor;
-    showXRGroundMessage(xrGround, landing.nearby ? "近くの地面に着地" : "地面に着地", now);
-    setFree(true, { preserveView: true });
+function landInXR(x, z, now) {
+  if (now < xrGround.nextLandingCheck) return false;
+  xrGround.nextLandingCheck = now + 250;
+  const occupied = workshop.group.children.filter(mesh => !mesh.userData.isDraft)
+    .map(mesh => new THREE.Box3().setFromObject(mesh));
+  const floor = findXRLanding(x, z, regionalPlacementEnvironment, terrainOnlySample, occupied);
+  if (floor === null) {
+    showXRGroundMessage(xrGround, "地面を確認できません", now);
+    return false;
   }
+  xrGround.mode = "walk";
+  xrGround.floor = floor;
   xrGround.waitingForNeutral = true;
+  showXRGroundMessage(xrGround, "着地 · スティックを離す", now);
+  return true;
 }
 function xrMove(dt, now, viewerTransform) {
   const session = renderer.xr.getSession();
@@ -1586,20 +1579,17 @@ function xrMove(dt, now, viewerTransform) {
   if (rightAcquired) syncButtons(session);
   if (left && !xrTracking.leftNeutral) xrTracking.leftNeutral = neutralXRGamepad(left.gamepad);
   if (left && xrTracking.leftNeutral && justPressed(left, 5)) goTo("east");
-  const toggleFree = justPressed(right, 5);
-  const land = justPressed(right, 4);
-  if (toggleFree) setFree(!state.free);
+  if (justPressed(right, 5)) setFree(!state.free);
+  if (justPressed(right, 4)) {
+    const ids = Object.keys(viewpoints);
+    goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
+  }
   const localHead = viewerTransform.position;
   if (!localHead || ![localHead.x, localHead.y, localHead.z].every(Number.isFinite)) {
     if (state.free) setFree(false);
     return;
   }
   const viewer = rig.localToWorld(new THREE.Vector3(localHead.x, localHead.y, localHead.z));
-  if (land && !toggleFree) {
-    resetFlight(flight);
-    landInXR(viewer, now);
-    return;
-  }
   if (!state.free || !wasFree) {
     resetFlight(flight);
     return;
@@ -1656,18 +1646,45 @@ function xrMove(dt, now, viewerTransform) {
   // The city's flight control bounds include a 20m minimum. A floor-relative
   // Quest rig must be allowed below that altitude, while retaining the ceiling.
   target.y = Math.min(requestedHeight, target.y);
-  const floor = walking ? sampleXRWalkHeight(terrainOnlySample, viewer, target, xrGround.floor) :
-    sampleXRFootHeight(terrainOnlySample, target.x, target.z);
-  if (walking && floor === null) {
-    flight.horizontalSpeed = 0;
-    flight.verticalSpeed = 0;
-    return;
+  if (walking) {
+    const floor = sampleXRWalkHeight(terrainOnlySample, viewer, target, xrGround.floor);
+    if (floor === null) { resetFlight(flight); return; }
+    xrGround.floor = target.y = floor;
+  } else {
+    let floor = sampleXRFootHeight(terrainOnlySample, target.x, target.z);
+    if (!rise && horizontal && floor !== null && floor >= previousHeight) {
+      const contact = findXRLevelContact(terrainOnlySample, viewer, target, previousHeight, floor);
+      if (contact && landInXR(contact.x, contact.z, now)) {
+        target.x = contact.x; target.z = contact.z;
+        target.y = xrGround.floor;
+      } else if (floor > previousHeight) {
+        target.x = viewer.x; target.z = viewer.z;
+      }
+    } else if (horizontal && floor !== null && floor > Math.max(previousHeight, target.y)) {
+      // Block an uphill collision without using the solid as a height jump.
+      target.x = viewer.x; target.z = viewer.z;
+      floor = sampleXRFootHeight(terrainOnlySample, viewer.x, viewer.z);
+    }
+    if (rise < 0) {
+      const roof = floor === null ? null : regionalPlacementEnvironment.sampleBuildingHeight(target.x, target.z);
+      if (floor === null) {
+        target.y = previousHeight;
+        showXRGroundMessage(xrGround, "地面を確認できません", now);
+      } else if (roof !== null && roof > floor && roof <= previousHeight && target.y <= roof) {
+        target.y = roof;
+        showXRGroundMessage(xrGround, "建物を避けて着地", now);
+      } else if (target.y <= floor) {
+        target.y = Math.min(previousHeight, floor);
+        if (previousHeight >= floor) landInXR(target.x, target.z, now);
+        else showXRGroundMessage(xrGround, "左スティックで上昇", now);
+      }
+    } else if (rise > 0) {
+      xrGround.nextLandingCheck = 0;
+    }
   }
-  if (walking) xrGround.floor = floor;
   rig.position.x += target.x - viewer.x;
   rig.position.z += target.z - viewer.z;
-  rig.position.y = walking ? floor : floor === null ?
-    Math.max(previousHeight, target.y) : Math.max(floor, target.y);
+  rig.position.y = target.y;
   flight.horizontalSpeed = Math.hypot(target.x - viewer.x, target.z - viewer.z) / dt;
   flight.verticalSpeed = Math.abs(rig.position.y - previousHeight) / dt;
 }

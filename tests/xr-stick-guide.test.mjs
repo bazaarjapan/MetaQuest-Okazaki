@@ -61,7 +61,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.equal(state.free, true);
   assert.equal(state.redraws, initialRedraws + 1);
   assert.ok(!labels.includes("Bで再開"));
-  assert.ok(labels.includes("Aで地上へ"));
+  assert.ok(labels.includes("下で着地"));
   const movingRedraws = state.redraws;
   guide.update({ visible: true, free: true, right: pad(-1, 0) }, 120);
   assert.equal(guide.getState().redraws, movingRedraws, "changing axes does not exceed 15 Hz");
