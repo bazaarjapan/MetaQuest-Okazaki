@@ -167,6 +167,7 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
       flashLeft: flashes.left.action, flashRight: flashes.right.action, exiting,
       progress: Math.round(progress * 100), free: view.free,
       location: view.location,
+      groundMode: view.groundMode, groundMessage: view.groundMessage,
       horizontal: Number(view.horizontalSpeed ?? 0).toFixed(1), vertical: Number(view.verticalSpeed ?? 0).toFixed(1),
       regionReady: view.regionReady, mapSecond: tab === "region" ? Math.floor(time / 1000) : 0,
       guideNear: tab === "observe" && Boolean(view.guideNear), showingGuide,
@@ -184,6 +185,8 @@ export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     c.strokeStyle = "#83cfbf"; c.lineWidth = 3; c.stroke();
     c.textAlign = "left"; c.fillStyle = "white"; c.font = "bold 30px sans-serif";
     c.fillText("岡崎まち フィールドノート", 40, 36, 650);
+    c.font = "bold 23px sans-serif"; c.fillStyle = "#ffe1a9";
+    c.fillText(view.groundMessage || (view.groundMode === "walk" ? "歩行中 · 左スティック上で飛行" : "左スティック下で着地"), 465, 36, 230);
     c.font = "bold 28px sans-serif"; c.fillStyle = "#b9f1dc";
     if (view.location) c.fillText(`現在地 · JR岡崎駅から ${view.location}`, 40, 76, 568);
     c.font='18px sans-serif';c.textAlign='right';c.fillStyle='#b4cdd3';

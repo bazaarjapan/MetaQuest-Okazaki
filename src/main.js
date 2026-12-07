@@ -37,6 +37,7 @@ import { createTouchControls } from "./touch-controls.js";
 import { createVRFieldPanel, fieldRegionMapRect } from "./vr-field-panel.js";
 import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.js";
 import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart, pollXRFlightStart, neutralXRGamepad } from "./xr-navigation.js";
+import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
 import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
 import { createWorkshop } from "./workshop.js";
@@ -268,6 +269,7 @@ function acceptedControllerSelection(controller, source, session) {
 const flight = createFlightState();
 const xrFlightStart = createXRFlightStart(), xrViewOrientation = new THREE.Quaternion(), xrPhysicalOrientation = new THREE.Quaternion();
 const xrTracking = { left: null, right: null, leftNeutral: false };
+const xrGround = createXRGroundState();
 let xrMoveYaw = 0;
 const schoolClient = createSchoolClient();
 let schoolState = schoolClient.getState();
@@ -1112,6 +1114,7 @@ async function returnTo2D() {
   }
 }
 function teleport(position, target) {
+  Object.assign(xrGround, createXRGroundState());
   const head = camera;
   head.getWorldPosition(temp);
   const local = rig.worldToLocal(temp.clone());
@@ -1309,6 +1312,7 @@ renderer.xr.addEventListener("sessionstart", () => {
   hideControllerPointers();
   simulationSeconds = 0;
   state.xr = true;
+  Object.assign(xrGround, createXRGroundState());
   syncChatAvailability();
   $("#control-mode").disabled = true;
   setFree(false);
@@ -1364,6 +1368,7 @@ renderer.xr.addEventListener("sessionend", () => {
   hideControllerPointers();
   const view = resolveXRExitView(pendingXRView, lastXRView, () => captureView(camera));
   state.xr = false;
+  Object.assign(xrGround, createXRGroundState());
   xrStickGuide.update({ visible: false });
   xrTracking.left = xrTracking.right = null;
   xrTracking.leftNeutral = false;
@@ -1405,6 +1410,7 @@ vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     guideNear: activityAllowed && castleGuide.getState().nearby, guideOpen: vrGuideOpen,
     punchEnabled: activityAllowed,
     location: locationHud.getState().text,
+    groundMode: xrGround.mode, groundMessage: xrGround.message,
     horizontalSpeed: flight.horizontalSpeed, verticalSpeed: flight.verticalSpeed }),
   drawMap: (context, rect) => {
     if (regionManifest) drawRegionMap(context, rect, regionManifest, userPosition(), stationPosition);
@@ -1504,10 +1510,27 @@ function justPressed(source, index) {
   previousButtons.set(key, value);
   return value && !last;
 }
+function landInXR(x, z, now) {
+  if (now < xrGround.nextLandingCheck) return false;
+  xrGround.nextLandingCheck = now + 250;
+  const occupied = workshop.group.children.filter(mesh => !mesh.userData.isDraft)
+    .map(mesh => new THREE.Box3().setFromObject(mesh));
+  const floor = findXRLanding(x, z, regionalPlacementEnvironment, terrainOnlySample, occupied);
+  if (floor === null) {
+    showXRGroundMessage(xrGround, "地面を確認できません", now);
+    return false;
+  }
+  xrGround.mode = "walk";
+  xrGround.floor = floor;
+  xrGround.waitingForNeutral = true;
+  showXRGroundMessage(xrGround, "着地 · スティックを離す", now);
+  return true;
+}
 function xrMove(dt, now, viewerTransform) {
   const session = renderer.xr.getSession();
   if (!session) return;
   simulationSeconds += dt;
+  if (xrGround.message && now >= xrGround.messageUntil) xrGround.message = "";
   if (session.visibilityState !== "visible") {
     if (state.free || xrFlightStart.pending) setFree(false);
     xrTracking.leftNeutral = false;
@@ -1561,36 +1584,109 @@ function xrMove(dt, now, viewerTransform) {
     const ids = Object.keys(viewpoints);
     goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
   }
+  const localHead = viewerTransform.position;
+  if (!localHead || ![localHead.x, localHead.y, localHead.z].every(Number.isFinite)) {
+    if (state.free) setFree(false);
+    return;
+  }
+  const viewer = rig.localToWorld(new THREE.Vector3(localHead.x, localHead.y, localHead.z));
   if (!state.free || !wasFree) {
     resetFlight(flight);
     return;
   }
+  const leftStick = xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0];
+  const rightStick = stickAxes(right.gamepad);
+  if (xrGround.waitingForNeutral) {
+    if (leftStick.every(axis => axis === 0) && rightStick.every(axis => axis === 0)) {
+      xrGround.waitingForNeutral = false;
+    }
+    resetFlight(flight);
+    return;
+  }
+  if (!(dt > 0)) { resetFlight(flight); return; }
   const movement = updateFlight(flight, {
-    left: xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0],
-    right: stickAxes(right.gamepad),
+    left: leftStick, right: rightStick,
   }, dt);
-  const head = camera;
   // Yaw about the viewer, not the origin: room-scale head offsets must not orbit.
   if (movement.yaw) {
-    head.getWorldPosition(temp);
-    const offset = rig.position.clone().sub(temp);
+    const offset = rig.position.clone().sub(viewer);
     const yaw = movement.yaw * dt;
     rig.rotation.y += yaw;
     xrMoveYaw += yaw; // Preserve stick yaw even when gaze is exactly vertical.
     offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    rig.position.copy(temp).add(offset);
+    rig.position.copy(viewer).add(offset);
     rig.updateMatrixWorld(true);
   }
   // Use this frame's physical centre-eye pose plus the just-applied rig yaw.
   // Looking up/down does not add vertical speed or reduce horizontal speed.
   if (movement.yaw) axes = updateXRHeading(viewerTransform);
+  if (xrGround.mode === "walk" && movement.rise > 0) {
+    xrGround.mode = "flight";
+    xrGround.floor = null;
+    showXRGroundMessage(xrGround, "飛行に切り替え", now);
+  }
+  const walking = xrGround.mode === "walk";
+  const pace = walking ? xrWalkSpeed / flightConfig.horizontalMaxSpeed : 1;
   temp.fromArray(axes.forward);
   const side = new THREE.Vector3().fromArray(axes.right);
-  rig.position
-    .addScaledVector(temp, movement.forward * dt)
-    .addScaledVector(side, movement.strafe * dt);
-  rig.position.y += movement.rise * dt;
-  constrainPosition(rig.position);
+  const target = viewer.clone()
+    .addScaledVector(temp, movement.forward * dt * pace)
+    .addScaledVector(side, movement.strafe * dt * pace);
+  const rise = walking ? 0 : movement.rise;
+  const horizontal = target.x !== viewer.x || target.z !== viewer.z;
+  if (!rise && !horizontal) { flight.verticalSpeed = 0; return; }
+  const previousHeight = rig.position.y, requestedHeight = previousHeight + rise * dt;
+  const { x: requestedX, z: requestedZ } = target;
+  target.y = requestedHeight;
+  constrainPosition(target);
+  // An already out-of-bounds viewer can move toward the play area at the
+  // chosen speed but must never snap to the boundary on stick input.
+  target.x = THREE.MathUtils.clamp(target.x, Math.min(viewer.x, requestedX), Math.max(viewer.x, requestedX));
+  target.z = THREE.MathUtils.clamp(target.z, Math.min(viewer.z, requestedZ), Math.max(viewer.z, requestedZ));
+  // The city's flight control bounds include a 20m minimum. A floor-relative
+  // Quest rig must be allowed below that altitude, while retaining the ceiling.
+  target.y = Math.min(requestedHeight, target.y);
+  if (walking) {
+    const floor = sampleXRWalkHeight(terrainOnlySample, viewer, target, xrGround.floor);
+    if (floor === null) { resetFlight(flight); return; }
+    xrGround.floor = target.y = floor;
+  } else {
+    let floor = sampleXRFootHeight(terrainOnlySample, target.x, target.z);
+    if (!rise && horizontal && floor !== null && floor >= previousHeight) {
+      const contact = findXRLevelContact(terrainOnlySample, viewer, target, previousHeight, floor);
+      if (contact && landInXR(contact.x, contact.z, now)) {
+        target.x = contact.x; target.z = contact.z;
+        target.y = xrGround.floor;
+      } else if (floor > previousHeight) {
+        target.x = viewer.x; target.z = viewer.z;
+      }
+    } else if (horizontal && floor !== null && floor > Math.max(previousHeight, target.y)) {
+      // Block an uphill collision without using the solid as a height jump.
+      target.x = viewer.x; target.z = viewer.z;
+      floor = sampleXRFootHeight(terrainOnlySample, viewer.x, viewer.z);
+    }
+    if (rise < 0) {
+      const roof = floor === null ? null : regionalPlacementEnvironment.sampleBuildingHeight(target.x, target.z);
+      if (floor === null) {
+        target.y = previousHeight;
+        showXRGroundMessage(xrGround, "地面を確認できません", now);
+      } else if (roof !== null && roof > floor && roof <= previousHeight && target.y <= roof) {
+        target.y = roof;
+        showXRGroundMessage(xrGround, "建物を避けて着地", now);
+      } else if (target.y <= floor) {
+        target.y = Math.min(previousHeight, floor);
+        if (previousHeight >= floor) landInXR(target.x, target.z, now);
+        else showXRGroundMessage(xrGround, "左スティックで上昇", now);
+      }
+    } else if (rise > 0) {
+      xrGround.nextLandingCheck = 0;
+    }
+  }
+  rig.position.x += target.x - viewer.x;
+  rig.position.z += target.z - viewer.z;
+  rig.position.y = target.y;
+  flight.horizontalSpeed = Math.hypot(target.x - viewer.x, target.z - viewer.z) / dt;
+  flight.verticalSpeed = Math.abs(rig.position.y - previousHeight) / dt;
 }
 function updateXRHeading(viewerTransform) {
   const orientation = viewerTransform.orientation;
@@ -1672,6 +1768,7 @@ renderer.setAnimationLoop((time, frame) => {
       if (pendingXRView) {
         if (viewerPose) {
           alignRigToView(rig, pendingXRView, viewerPose.transform);
+          Object.assign(xrGround, createXRGroundState());
           pendingXRView = null;
           xrMoveYaw = rig.rotation.y;
         }
@@ -1730,14 +1827,16 @@ renderer.setAnimationLoop((time, frame) => {
       terrainVersion:sceneryGeometryVersion,xr:state.xr});
     const soundMovement = creative.getState();
     const onFootOrWings = !state.xr && soundMovement.mode === "creative";
+    const walkingXR = state.xr && xrGround.mode === "walk";
+    const xrGait = flight.horizontalSpeed > 0 ? "walk" : "idle";
     movementAudio.update({
       time,
       position: onFootOrWings ? soundMovement.eye : userPosition().toArray(),
       active: activityAllowed && state.free && !state.qualityLoading && !document.hidden &&
         !editingWorld && !pendingXRView && (!state.xr || renderer.xr.getSession()?.visibilityState === "visible"),
-      grounded: onFootOrWings && soundMovement.grounded,
-      gait: soundMovement.animation,
-      flying: state.xr || soundMovement.mode === "drone" || soundMovement.flying,
+      grounded: walkingXR || (onFootOrWings && soundMovement.grounded),
+      gait: walkingXR ? xrGait : soundMovement.animation,
+      flying: state.xr ? !walkingXR : soundMovement.mode === "drone" || soundMovement.flying,
       boosting: soundMovement.animation === "boost",
     });
     exhibitLabels.update({objects:schoolState.objects,position:userPosition(),time,enabled:activityAllowed,
@@ -1751,7 +1850,7 @@ renderer.setAnimationLoop((time, frame) => {
         restoredWorld === schoolState.world.id && !pendingXRView && !document.hidden &&
         (!state.xr || renderer.xr.getSession()?.visibilityState === "visible")) {
       schoolClient.sendPose({ position: userPosition().toArray(), yaw: playerYaw(),
-        animation: !state.xr && creative.getState().mode === "creative" ? creative.getState().animation : undefined });
+        animation: walkingXR ? xrGait : onFootOrWings ? soundMovement.animation : undefined });
     }
     presence.update(dt, userPosition());
     if (!activityAllowed) ownAvatar.group.visible = false;
@@ -1762,19 +1861,19 @@ renderer.setAnimationLoop((time, frame) => {
       firstPerson: currentView.mode === "creative" && currentView.viewMode === "first",
       thirdPerson: currentView.mode === "creative" && currentView.viewMode !== "first" });
     syncAvatarViewButtons();
-    if ((state.free || state.current === "region") && time > nextGroundCheck) {
+    if (!state.xr && (state.free || state.current === "region") && time > nextGroundCheck) {
       nextGroundCheck = time + 150;
       const p = camera.getWorldPosition(new THREE.Vector3());
       raycaster.set(new THREE.Vector3(p.x, 2500, p.z), down);
       const hit = raycaster.intersectObjects([...city.children, ...regionStreamer.getMeshes()], false)[0];
       ground = hit?.point.y ?? 16.5;
     }
-    if (activityAllowed && (state.free || state.current === "region") && (state.xr || creative.getState().mode === "drone")) {
-      const p = state.xr ? rig.position : camera.position;
+    if (activityAllowed && !state.xr && (state.free || state.current === "region") && creative.getState().mode === "drone") {
+      const p = camera.position;
       if (p.y < ground + 2) {
         const delta = ground + 2 - p.y;
         p.y += delta;
-        if (!state.xr) controls.target.y += delta;
+        controls.target.y += delta;
       }
     }
   }
@@ -1811,6 +1910,7 @@ renderer.setAnimationLoop((time, frame) => {
   xrStickGuide.update({
     visible: panelInteractive && Boolean(viewerPose) && !panel.visible,
     free: state.free,
+    groundMode: xrGround.mode, groundMessage: xrGround.message,
     left: xrTracking.leftNeutral ? xrTracking.left?.gamepad : null,
     right: xrTracking.right?.gamepad,
   }, time);
@@ -1880,6 +1980,7 @@ window.__okazaki = {
     guide: { position: panel.position.toArray(), size: vrFieldPanel.getState().size },
     hud: controllerHud.getState(),
     xrStickGuide: xrStickGuide.getState(),
+    xrGround: { ...xrGround },
     nearField:nearField.getState(),vectorStreets:vectorStreets.getState(),citySurface:citySurfaceMap.getState(),atmosphere:{fogNear:scene.fog.near,fogFar:scene.fog.far,windowGlow:eveningUniform.value},
     quality: { ...quality, terrainFile, shadows: renderer.shadowMap.enabled,
       terrainSize: terrainMesh?.material.map?.image
