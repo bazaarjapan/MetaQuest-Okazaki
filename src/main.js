@@ -22,6 +22,7 @@ import {
   createFlightState, resetFlight, updateFlight,
 } from "./motion.js";
 import { createControllerHud } from "./controller-hud.js";
+import { createXRStickGuide } from "./xr-stick-guide.js";
 import { qualityProfile, readQuality, saveQuality } from "./quality.js";
 import { createRegionStreamer } from "./region-stream.js";
 import { createRegionalPlacementEnvironment } from "./placement-region.js";
@@ -1325,7 +1326,9 @@ renderer.xr.addEventListener("sessionstart", () => {
   xrTracking.left = xrTracking.right = null;
   xrTracking.leftNeutral = false;
   session.addEventListener("visibilitychange", () => {
-    if (session.visibilityState !== "visible") { setFree(false); hideControllerPointers(); }
+    if (session.visibilityState !== "visible") {
+      setFree(false); hideControllerPointers(); xrStickGuide.update({ visible: false });
+    }
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0 });
     syncButtons(session);
   });
@@ -1361,6 +1364,7 @@ renderer.xr.addEventListener("sessionend", () => {
   hideControllerPointers();
   const view = resolveXRExitView(pendingXRView, lastXRView, () => captureView(camera));
   state.xr = false;
+  xrStickGuide.update({ visible: false });
   xrTracking.left = xrTracking.right = null;
   xrTracking.leftNeutral = false;
   syncChatAvailability();
@@ -1394,6 +1398,7 @@ renderer.xr.addEventListener("sessionend", () => {
 // Controller inputs remain shared with the desktop preview, while VR draws them
 // inside the single central field-note texture.
 const controllerHud = createControllerHud(THREE, camera, viewport, { spatial: false });
+const xrStickGuide = createXRStickGuide(THREE, camera);
 const regionMapRect = fieldRegionMapRect;
 vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   getViewState: () => ({ free: state.free, regionReady: Boolean(regionManifest),
@@ -1658,19 +1663,20 @@ function desktopMove(dt) {
 }
 renderer.setAnimationLoop((time, frame) => {
   const dt = movementFrameSeconds(frameTime, time);
+  let viewerPose = null;
   if (state.ready) {
     syncTouchControls();
     if (state.xr) {
       creative.step(0, { xr: true, enabled: false });
-      const pose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
+      viewerPose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
       if (pendingXRView) {
-        if (pose) {
-          alignRigToView(rig, pendingXRView, pose.transform);
+        if (viewerPose) {
+          alignRigToView(rig, pendingXRView, viewerPose.transform);
           pendingXRView = null;
           xrMoveYaw = rig.rotation.y;
         }
       }
-      xrMove(dt, time, pose?.transform);
+      xrMove(dt, time, viewerPose?.transform);
     }
     else {
       const touch = touchControls.getState();
@@ -1802,12 +1808,15 @@ renderer.setAnimationLoop((time, frame) => {
   if (!leftSeen) controllerPointers.left.hide();
   if (!rightSeen) controllerPointers.right.hide();
   vrFieldPanel.update({ xr: state.xr, interactive: panelInteractive, hovered: panelHover, hoveredHands, time });
+  xrStickGuide.update({
+    visible: panelInteractive && Boolean(viewerPose) && !panel.visible,
+    free: state.free,
+    left: xrTracking.leftNeutral ? xrTracking.left?.gamepad : null,
+    right: xrTracking.right?.gamepad,
+  }, time);
   if(state.ready)citySurfaceMap.update({position:userPosition(),terrain:[terrainMesh,...regionStreamer.getGroundMeshes()].filter(Boolean),buildings:[...city.children,...regionStreamer.getMeshes()].filter(m=>m.material?.userData?.fieldBuilding),quality:quality.id,xr:state.xr,enabled:fieldStyle==='game',time});
   renderer.render(scene, camera);
-  if (panelInteractive && frame) {
-    const viewerPose = frame.getViewerPose(renderer.xr.getReferenceSpace());
-    if (viewerPose) lastXRView = captureXRView(rig, viewerPose.transform);
-  }
+  if (panelInteractive && viewerPose) lastXRView = captureXRView(rig, viewerPose.transform);
 });
 renderer.domElement.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();
@@ -1870,6 +1879,7 @@ window.__okazaki = {
     touch: touchControls.getState(),
     guide: { position: panel.position.toArray(), size: vrFieldPanel.getState().size },
     hud: controllerHud.getState(),
+    xrStickGuide: xrStickGuide.getState(),
     nearField:nearField.getState(),vectorStreets:vectorStreets.getState(),citySurface:citySurfaceMap.getState(),atmosphere:{fogNear:scene.fog.near,fogFar:scene.fog.far,windowGlow:eveningUniform.value},
     quality: { ...quality, terrainFile, shadows: renderer.shadowMap.enabled,
       terrainSize: terrainMesh?.material.map?.image

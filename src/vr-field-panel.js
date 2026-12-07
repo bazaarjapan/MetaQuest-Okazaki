@@ -58,7 +58,7 @@ function drawCastleGuide(context) {
   }
 }
 
-/** One shared texture and mesh own every visible in-headset control. */
+/** The interactive VR menu uses a shared texture and mesh. */
 export function createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
   getViewState = () => ({}), onAction = () => {}, drawMap = () => {},
   onClose = () => {}, documentTarget = globalThis.document } = {}) {
