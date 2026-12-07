@@ -33,7 +33,7 @@ test("view axes normalize quaternions and reject malformed orientation safely", 
 const source = handedness => ({ handedness, gamepad: { axes: [0,0,0,0], buttons: [{pressed:false}] } });
 function fixture() {
   const start = createXRFlightStart(); armXRFlightStart(start);
-  return { start, frame: { allowed:true, ready:true, visible:true, poseReady:true, trackedHands:["left","right"], sources:[source("left"),source("right")] } };
+  return { start, frame: { allowed:true, ready:true, visible:true, poseReady:true, left:source("left"), right:source("right") } };
 }
 test("VR entry and explicit re-entry start once with valid neutral tracked controllers", () => {
   const { start, frame } = fixture();
@@ -41,18 +41,25 @@ test("VR entry and explicit re-entry start once with valid neutral tracked contr
   assert.equal(pollXRFlightStart(start, frame), false);
   armXRFlightStart(start); assert.equal(pollXRFlightStart(start, frame), true);
 });
-test("startup waits for pose, readiness, both controllers and release of held sticks/buttons", () => {
+test("startup waits for the first right controller and release of held tracked inputs", () => {
   const { start, frame } = fixture();
-  for (const patch of [{poseReady:false},{ready:false},{sources:[]},{sources:[source("left")]}]) {
+  for (const patch of [{poseReady:false},{ready:false},{left:null,right:null},{right:null}]) {
     assert.equal(pollXRFlightStart(start,{...frame,...patch}),false); assert.equal(start.pending,true);
   }
-  frame.sources[1].gamepad.axes[3] = -.6;
+  frame.right.gamepad.axes[3] = -.6;
   assert.equal(pollXRFlightStart(start,frame),false);
-  frame.sources[1].gamepad.axes[3] = .05; // Deadzone is neutral.
-  frame.sources[0].gamepad.buttons[0].pressed = true;
+  frame.right.gamepad.axes[3] = .05; // Deadzone is neutral.
+  frame.left.gamepad.buttons[0].pressed = true;
   assert.equal(pollXRFlightStart(start,frame),false);
-  frame.sources[0].gamepad.buttons[0].pressed = false;
+  frame.left.gamepad.buttons[0].pressed = false;
   assert.equal(pollXRFlightStart(start,frame),true);
+});
+test("a neutral tracked right controller can start while the left controller has no pose", () => {
+  const { start, frame } = fixture();
+  assert.equal(pollXRFlightStart(start,{...frame,left:null,right:null}),false);
+  assert.equal(start.pending,true);
+  assert.equal(pollXRFlightStart(start,{...frame,left:null}),true);
+  assert.equal(start.pending,false);
 });
 test("auth/visibility loss or an explicit safety stop cancel startup without automatic restart", () => {
   for (const patch of [{allowed:false},{visible:false}]) {
@@ -62,18 +69,20 @@ test("auth/visibility loss or an explicit safety stop cancel startup without aut
   const { start, frame } = fixture(); cancelXRFlightStart(start);
   assert.equal(pollXRFlightStart(start,frame),false);
 });
-test("connected gamepads without current poses cancel automatic start, even after tracking returns", () => {
-  for (const trackedHands of [[],["left"],["right"]]) {
-    const { start, frame } = fixture();
-    assert.equal(pollXRFlightStart(start,{...frame,trackedHands}),false);
-    assert.equal(start.pending,false);
-    assert.equal(pollXRFlightStart(start,frame),false);
-  }
+test("losing an already tracked right controller cancels automatic start", () => {
+  const { start, frame } = fixture();
+  frame.right.gamepad.axes[3] = -1;
+  assert.equal(pollXRFlightStart(start,frame),false);
+  assert.equal(start.pending,true);
+  assert.equal(pollXRFlightStart(start,{...frame,right:null}),false);
+  assert.equal(start.pending,false);
+  frame.right.gamepad.axes[3] = 0;
+  assert.equal(pollXRFlightStart(start,frame),false);
 });
 test("head tracking lost while waiting for neutral input cancels the pending automatic start", () => {
-  const { start, frame } = fixture(); frame.sources[1].gamepad.axes[3] = -1;
+  const { start, frame } = fixture(); frame.right.gamepad.axes[3] = -1;
   assert.equal(pollXRFlightStart(start,frame),false); assert.equal(start.pending,true);
   assert.equal(pollXRFlightStart(start,{...frame,poseReady:false}),false);
-  frame.sources[1].gamepad.axes[3] = 0;
+  frame.right.gamepad.axes[3] = 0;
   assert.equal(pollXRFlightStart(start,frame),false); assert.equal(start.pending,false);
 });

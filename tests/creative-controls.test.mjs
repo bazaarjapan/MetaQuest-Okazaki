@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { createCreativeControls, creativeConfig, constrainCreativeFeet, readControlMode, controlPreferenceKey, sampleGroundFootprint } from "../src/creative-controls.js";
+import { blocksWorldKeyboard, createCreativeControls, creativeConfig, constrainCreativeFeet, readControlMode, controlPreferenceKey, sampleGroundFootprint } from "../src/creative-controls.js";
 import { createBlockAvatar } from "../src/block-avatar.js";
 import { clampPosition, movementFrameSeconds, viewpoints } from "../src/motion.js";
 import { clampToRegion } from "../src/region-plan.js";
@@ -41,6 +41,34 @@ function fixture(options = {}) {
 function close(actual, expected, tolerance = 1e-8) {
   assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
 }
+
+test("world keyboard yields to IME, text entry and existing shortcut handlers", () => {
+  const f = fixture(), textControl = { isContentEditable: true };
+  const textboxChild = { closest: selector => selector.includes('[role="textbox"]') ? {} : null };
+  const input = { matches: selector => selector.includes("input") };
+  f.enable();
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }, { altKey: true },
+    { metaKey: true }, { target: textboxChild }, { target: input }, { target: textControl }]) {
+    assert.equal(blocksWorldKeyboard(extra, null), true);
+    assert.equal(f.key("KeyW", extra).prevented, false);
+    assert.deepEqual(f.control.getState().pressedKeys, []);
+  }
+  assert.equal(blocksWorldKeyboard({}, input), true);
+  f.control.dispose();
+});
+
+test("creative WASD can use a key from a former button when the scene has taken focus", () => {
+  const f = fixture(), button = { matches: selector => selector === "button" };
+  f.enable();
+  f.doc.activeElement = button;
+  assert.equal(blocksWorldKeyboard({ target: button }, button), false);
+  assert.equal(f.key("KeyW", { target: button }).prevented, false);
+  f.doc.activeElement = f.canvas;
+  assert.equal(f.key("KeyW", { target: button }).prevented, true);
+  assert.equal(f.key("KeyW", { repeat: true }).prevented, true);
+  assert.deepEqual(f.control.getState().pressedKeys, ["KeyW"]);
+  f.control.dispose();
+});
 
 test("walking and rocket travel cover the same distance across classroom frame rates", () => {
   for (const mode of ["walk", "rocket"]) {

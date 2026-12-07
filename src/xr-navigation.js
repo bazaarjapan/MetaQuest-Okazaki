@@ -14,13 +14,18 @@ export function horizontalViewAxes(orientation, fallbackYaw = 0) {
   return { yaw, forward: [-Math.sin(yaw), 0, -Math.cos(yaw)], right: [Math.cos(yaw), 0, -Math.sin(yaw)] };
 }
 
-export function createXRFlightStart() { return { pending: false, seenPose: false }; }
-export function armXRFlightStart(start) { start.pending = true; start.seenPose = false; }
-export function cancelXRFlightStart(start) { start.pending = false; start.seenPose = false; }
+export function createXRFlightStart() { return { pending: false, seenPose: false, seenRight: false }; }
+export function armXRFlightStart(start) { start.pending = true; start.seenPose = start.seenRight = false; }
+export function cancelXRFlightStart(start) { start.pending = false; start.seenPose = start.seenRight = false; }
+
+export function neutralXRGamepad(gamepad) {
+  return stickAxes(gamepad).every(axis => axis === 0) &&
+    !Array.from(gamepad.buttons ?? []).some(button => button?.pressed);
+}
 
 // One default per deliberate session entry. Never re-arm after a safety stop.
 // A stick held while entering VR must first return to its deadzone.
-export function pollXRFlightStart(start, { allowed, ready, visible, poseReady, sources = [], trackedHands = [] }) {
+export function pollXRFlightStart(start, { allowed, ready, visible, poseReady, right, left }) {
   if (!start.pending) return false;
   if (!allowed || !visible) { cancelXRFlightStart(start); return false; }
   if (!ready) return false;
@@ -29,13 +34,12 @@ export function pollXRFlightStart(start, { allowed, ready, visible, poseReady, s
     return false;
   }
   start.seenPose = true;
-  const hands = ["left", "right"].map(hand => [...sources].find(source => source.handedness === hand && source.gamepad));
-  if (hands.some(source => !source)) return false;
-  if (["left", "right"].some(hand => !trackedHands.includes(hand))) {
-    cancelXRFlightStart(start); return false;
+  if (!right) {
+    if (start.seenRight) cancelXRFlightStart(start);
+    return false;
   }
-  if (hands.some(source => stickAxes(source.gamepad).some(axis => axis !== 0) ||
-      [...(source.gamepad.buttons ?? [])].some(button => button?.pressed))) return false;
+  start.seenRight = true;
+  if (!neutralXRGamepad(right.gamepad) || (left && !neutralXRGamepad(left.gamepad))) return false;
   cancelXRFlightStart(start);
   return true;
 }

@@ -35,11 +35,11 @@ import { createAdaptiveUi } from "./ui-layout.js";
 import { createTouchControls } from "./touch-controls.js";
 import { createVRFieldPanel, fieldRegionMapRect } from "./vr-field-panel.js";
 import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.js";
-import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart, pollXRFlightStart } from "./xr-navigation.js";
+import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart, pollXRFlightStart, neutralXRGamepad } from "./xr-navigation.js";
 import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
 import { createWorkshop } from "./workshop.js";
-import { createCreativeControls, constrainCreativeFeet, readControlMode, controlPreferenceKey, initialPCMovement, sampleGroundFootprint, isQuestBrowser } from "./creative-controls.js";
+import { blocksWorldKeyboard, createCreativeControls, constrainCreativeFeet, readControlMode, controlPreferenceKey, initialPCMovement, sampleGroundFootprint, isQuestBrowser } from "./creative-controls.js";
 import { createBlockAvatar } from "./block-avatar.js";
 import { createAvatarEditor } from "./avatar-editor.js";
 import { createSchoolClient } from "./school-client.js";
@@ -236,11 +236,10 @@ function controllerInteractionActive(session = renderer.xr.getSession()) {
   return activityAllowed && state.xr && !xrExitPending && !pendingXRView && session?.visibilityState === "visible";
 }
 function trackedControllerSource(controller, session) {
-  const hand = controller.userData.handedness;
-  if (!controller.visible || (hand !== "left" && hand !== "right")) return null;
-  for (const source of session?.inputSources ?? []) {
-    if (source.handedness === hand && source.targetRayMode === "tracked-pointer") return source;
-  }
+  const source = controller.userData.inputSource;
+  if (!controller.visible || source?.targetRayMode !== "tracked-pointer" ||
+      (source.handedness !== "left" && source.handedness !== "right")) return null;
+  for (const live of session?.inputSources ?? []) if (live === source) return source;
   return null;
 }
 function setControllerRay(controller) {
@@ -267,6 +266,7 @@ function acceptedControllerSelection(controller, source, session) {
 }
 const flight = createFlightState();
 const xrFlightStart = createXRFlightStart(), xrViewOrientation = new THREE.Quaternion(), xrPhysicalOrientation = new THREE.Quaternion();
+const xrTracking = { left: null, right: null, leftNeutral: false };
 let xrMoveYaw = 0;
 const schoolClient = createSchoolClient();
 let schoolState = schoolClient.getState();
@@ -1028,7 +1028,7 @@ function updateLabels(id) {
     question: "市街地と周辺で、建物の集まり方はどう違う？",
     detail: "広域マップで移動して比較しよう。収録範囲は行政界ではなく、2020年度モデルの範囲です。",
   } : id === "school" ? {
-    title: "共同教室でまちづくり", description: questBrowser ? "Quest：モード2 · 視界いっぱいの表示はVRへ" : "画面クリックで移動開始 · WASD / Space / Shift",
+    title: "共同教室でまちづくり", description: questBrowser ? "Quest：VRでは右スティックで移動" : "WASDで移動 · 画面クリックで見回す",
     question: "この街にどんな作品を加えたい？",
     detail: "自分のSTLを空いている実地面へ配置しよう。元の街と他の人の作品は変更できません。",
   } : null);
@@ -1130,7 +1130,7 @@ function syncMovementHelp() {
   $("#free-move-state").textContent = state.free ? "ON" : "OFF";
   $("#movement-controls").dataset.free = String(state.free);
 }
-function setFree(value, { preserveView = false, preserveXRStartup = false } = {}) {
+function setFree(value, { preserveView = false } = {}) {
   value = Boolean(value);
   if(!value)movementAudio.stop();
   if (value && (!state.ready || !activityAllowed)) value = false;
@@ -1138,7 +1138,7 @@ function setFree(value, { preserveView = false, preserveXRStartup = false } = {}
   if (state.xr && vrWorkshop?.getState().picking) value = false;
   if (xrEntering && !state.xr) value = false;
   if (value) vrGuideOpen = false;
-  if (value || !preserveXRStartup) cancelXRFlightStart(xrFlightStart);
+  cancelXRFlightStart(xrFlightStart);
   if (value && !preserveView && !state.xr && creative?.getState().mode !== "creative" &&
       state.current !== "region" && !viewpoints[state.current]?.region && !hasVRResume && !restoredWorld) goTo("east");
   keys.clear();
@@ -1194,38 +1194,39 @@ $("#fullscreen").onclick = async () => {
     $("#status").textContent = "このブラウザーでは全画面表示を利用できません";
   }
 };
+const desktopDirections = new Set(["KeyW", "KeyA", "KeyS", "KeyD"]);
+const droneKeys = new Set([...desktopDirections, "KeyQ", "KeyE", "KeyR", "KeyF"]);
+function desktopKeyboardAllowed(event) {
+  return state.ready && activityAllowed && !state.xr && !xrEntering && !document.hidden &&
+    !creative.getState().suspendedXR && !adaptiveUi.getState().open && !workshop.isPicking() &&
+    !document.querySelector("dialog[open]") && !blocksWorldKeyboard(event, document.activeElement);
+}
+// A fresh direction key takes focus and enables the world before the creative
+// key listener runs. Clear pauses without replaying input held through them.
+window.addEventListener("keydown", event => {
+  if (event.repeat || (!state.free && (event.ctrlKey || event.shiftKey)) ||
+      !desktopDirections.has(event.code) || !desktopKeyboardAllowed(event)) return;
+  if (document.activeElement !== renderer.domElement) renderer.domElement.focus({ preventScroll: true });
+  if (!state.free) setFree(true, { preserveView: true });
+  if (creative.getState().mode === "creative") {
+    creative.step(0, { enabled: state.free, blocked: false, xr: false });
+  }
+}, { capture: true });
 window.addEventListener("keydown", (e) => {
-  if (!state.xr && creative?.getState().mode === "creative") {
-    if (e.code === "Home" && state.ready && !document.querySelector("dialog[open]") &&
+  if (!desktopKeyboardAllowed(e) || e.repeat) return;
+  if (creative.getState().mode === "creative") {
+    if (e.code === "Home" &&
         !document.activeElement?.matches("input,textarea,select,button,[contenteditable=true]")) {
       e.preventDefault(); goTo("overview");
     }
     return;
   }
-  if (
-    document.querySelector("dialog[open]") ||
-    document.activeElement?.matches(
-      "input:not([type=checkbox]),textarea,select",
-    )
-  )
-    return;
-  if (
-    [
-      "KeyW",
-      "KeyA",
-      "KeyS",
-      "KeyD",
-      "KeyQ",
-      "KeyE",
-      "KeyR",
-      "KeyF",
-      "Home",
-    ].includes(e.code)
-  ) {
+  if (state.free && droneKeys.has(e.code)) {
     e.preventDefault();
     keys.add(e.code);
+  } else if (e.code === "Home") {
+    e.preventDefault(); goTo("overview");
   }
-  if (e.code === "Home" && state.ready) goTo("overview");
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
 window.addEventListener("blur", () => {
@@ -1321,6 +1322,8 @@ renderer.xr.addEventListener("sessionstart", () => {
   vrReturnButton.update({ progress: 0, exiting: false, hovered: false });
   vrReturnButton.setVisible(true);
   const session = renderer.xr.getSession();
+  xrTracking.left = xrTracking.right = null;
+  xrTracking.leftNeutral = false;
   session.addEventListener("visibilitychange", () => {
     if (session.visibilityState !== "visible") { setFree(false); hideControllerPointers(); }
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0 });
@@ -1328,7 +1331,15 @@ renderer.xr.addEventListener("sessionstart", () => {
   });
   session.addEventListener("inputsourceschange", (event) => {
     hideControllerPointers();
-    setFree(false, { preserveXRStartup: xrFlightStart.pending && !event.removed?.length });
+    // New or previously unseen sources must not cancel a pending initial start.
+    const lostLeft = event.removed?.includes(xrTracking.left);
+    const lostRight = event.removed?.includes(xrTracking.right);
+    if (lostLeft || lostRight) {
+      if (lostLeft) xrTracking.left = null;
+      if (lostRight) xrTracking.right = null;
+      xrTracking.leftNeutral = false;
+      setFree(false);
+    }
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0 });
     syncButtons(session);
   });
@@ -1350,6 +1361,8 @@ renderer.xr.addEventListener("sessionend", () => {
   hideControllerPointers();
   const view = resolveXRExitView(pendingXRView, lastXRView, () => captureView(camera));
   state.xr = false;
+  xrTracking.left = xrTracking.right = null;
+  xrTracking.leftNeutral = false;
   syncChatAvailability();
   hasVRResume = true; xrExitPending = false; pendingXRView = null;
   cancelExitHold(exitHold);
@@ -1420,10 +1433,14 @@ function drawPanel() {
 }
 for (let i = 0; i < 2; i++) {
   const controller = renderer.xr.getController(i);
-  controller.addEventListener("connected", (event) => { controller.userData.handedness = event.data.handedness; });
+  controller.addEventListener("connected", (event) => {
+    controller.userData.handedness = event.data.handedness;
+    controller.userData.inputSource = event.data;
+  });
   controller.addEventListener("disconnected", () => {
     controllerPointers[controller.userData.handedness]?.hide();
-    controller.userData.handedness = null; vrWorkshop.cancelPicking();
+    controller.userData.handedness = controller.userData.inputSource = null;
+    vrWorkshop.cancelPicking();
   });
   controller.addEventListener("selectstart", () => {
     const session = renderer.xr.getSession(), source = trackedControllerSource(controller, session);
@@ -1468,6 +1485,7 @@ for (let i = 0; i < 2; i++) {
 function syncButtons(session) {
   previousButtons.clear();
   for (const source of session.inputSources) {
+    if (!source.gamepad) continue;
     for (const index of [4, 5]) {
       previousButtons.set(source.handedness + ":" + index,
         !!source.gamepad?.buttons[index]?.pressed);
@@ -1486,7 +1504,8 @@ function xrMove(dt, now, viewerTransform) {
   if (!session) return;
   simulationSeconds += dt;
   if (session.visibilityState !== "visible") {
-    if (state.free) setFree(false);
+    if (state.free || xrFlightStart.pending) setFree(false);
+    xrTracking.leftNeutral = false;
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0, hovered: false });
     syncButtons(session);
     return;
@@ -1500,43 +1519,51 @@ function xrMove(dt, now, viewerTransform) {
   if (action.toggleGuide) vrFieldPanel.toggleExpanded();
   if (action.exit) { returnTo2D(); return; }
   if (!activityAllowed) return; // Always retain the emergency X-hold exit.
-  // Three.js refreshes controller.visible from the current XR target-ray pose.
-  // A connected gamepad alone is not proof of positional tracking.
-  const trackedHands = controllers.map(controller => trackedControllerSource(controller, session))
-    .filter(source => source?.gamepad).map(source => source.handedness);
-  const trackingReady = ["left", "right"].every(hand => trackedHands.includes(hand));
+  // Preserve a stop on loss of tracked input. With only a tracked right
+  // controller, B can still explicitly resume forward and sideways movement.
+  const tracked = controllers.map(controller => trackedControllerSource(controller, session))
+    .filter(source => source?.gamepad);
+  const left = tracked.find(source => source.handedness === "left") ?? null;
+  const right = tracked.find(source => source.handedness === "right") ?? null;
+  const trackingLost = (xrTracking.left && xrTracking.left !== left) ||
+    (xrTracking.right && xrTracking.right !== right);
+  const rightAcquired = right && right !== xrTracking.right;
+  if (left !== xrTracking.left) xrTracking.leftNeutral = false;
+  xrTracking.left = left; xrTracking.right = right;
   let axes = viewerTransform ? updateXRHeading(viewerTransform) : null;
+  if (trackingLost) {
+    xrTracking.leftNeutral = false;
+    setFree(false);
+    syncButtons(session);
+    return;
+  }
   if (pollXRFlightStart(xrFlightStart, { allowed: activityAllowed, ready: state.ready,
-    visible: session.visibilityState === "visible", poseReady: Boolean(viewerTransform), sources: session.inputSources, trackedHands })) {
+    visible: session.visibilityState === "visible", poseReady: Boolean(viewerTransform), left, right })) {
     setFree(true, { preserveView: true });
   }
-  if (!viewerTransform || !trackingReady) {
-    if (!xrFlightStart.pending) setFree(false);
+  if (!viewerTransform || !right) {
+    xrTracking.leftNeutral = false;
+    if (state.free) setFree(false);
     syncButtons(session);
     resetFlight(flight); return;
   }
-  let left = [0, 0],
-    right = [0, 0];
-  for (const source of session.inputSources) {
-    if (!source.gamepad) continue;
-    if (source.handedness === "left") {
-      left = stickAxes(source.gamepad);
-      if (justPressed(source, 5)) goTo("east");
-    }
-    if (source.handedness === "right") {
-      right = stickAxes(source.gamepad);
-      if (justPressed(source, 5)) setFree(!state.free);
-      if (justPressed(source, 4)) {
-        const ids = Object.keys(viewpoints);
-        goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
-      }
-    }
+  // A held button on a newly tracked controller is not a fresh press.
+  if (rightAcquired) syncButtons(session);
+  if (left && !xrTracking.leftNeutral) xrTracking.leftNeutral = neutralXRGamepad(left.gamepad);
+  if (left && xrTracking.leftNeutral && justPressed(left, 5)) goTo("east");
+  if (justPressed(right, 5)) setFree(!state.free);
+  if (justPressed(right, 4)) {
+    const ids = Object.keys(viewpoints);
+    goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
   }
   if (!state.free || !wasFree) {
     resetFlight(flight);
     return;
   }
-  const movement = updateFlight(flight, { left, right }, dt);
+  const movement = updateFlight(flight, {
+    left: xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0],
+    right: stickAxes(right.gamepad),
+  }, dt);
   const head = camera;
   // Yaw about the viewer, not the origin: room-scale head offsets must not orbit.
   if (movement.yaw) {
@@ -1570,9 +1597,11 @@ function updateXRHeading(viewerTransform) {
 }
 function desktopMove(dt) {
   if (!activityAllowed) return;
-  if (!state.free || document.querySelector("dialog[open]") || workshop.isPicking()) { resetFlight(flight); return; }
-  if (adaptiveUi.getState().mobile && adaptiveUi.getState().open) {
-    resetFlight(flight); return;
+  if (!state.free || document.hidden || xrEntering || document.querySelector("dialog[open]") ||
+      workshop.isPicking() || adaptiveUi.getState().open) {
+    keys.clear();
+    resetFlight(flight);
+    return;
   }
   const touchInput = touchControls.getState();
   // A compact layout does not imply a touch-only device. Keep keyboards usable

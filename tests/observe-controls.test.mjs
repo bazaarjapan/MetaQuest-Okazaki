@@ -54,11 +54,11 @@ for (const branch of ["keyboard", "touch"]) {
     camera.lookAt(new THREE.Vector3().fromArray(viewpoints.overview.target));
     const controls = { target: new THREE.Vector3().fromArray(viewpoints.overview.target) };
     const keys = new Set(), axes = { left: [0, 0], right: [0, 0] };
-    let constraintCalls = 0;
-    const context = { THREE, camera, controls, keys, temp: new THREE.Vector3(), activityAllowed:true,
+    let constraintCalls = 0, menuOpen = false;
+    const context = { THREE, camera, controls, keys, temp: new THREE.Vector3(), activityAllowed:true, xrEntering:false,
       state: { free: true }, flight: createFlightState(), resetFlight, updateFlight, stickAxes,
       document: { querySelector: () => null }, workshop: { isPicking: () => false },
-      adaptiveUi: { getState: () => ({ mobile: branch === "touch", open: false }) },
+      adaptiveUi: { getState: () => ({ mobile: branch === "touch", open: menuOpen }) },
       touchControls: { getState: () => ({ enabled: branch === "touch", activePointers: 0 }), getAxes: () => axes },
       constrainPosition(position) { constraintCalls++; return clampPosition(position); } };
     const step = vm.runInNewContext(`${source.slice(start, end)}; desktopMove`, context);
@@ -72,5 +72,10 @@ for (const branch of ["keyboard", "touch"]) {
     step(.05);
     assert.equal(constraintCalls, 1, "actual movement retains existing finite fallback limits");
     assert.ok(camera.position.x <= 265 && camera.position.z <= 325 && camera.position.y <= 300);
+    const stopped = camera.position.toArray();
+    menuOpen = true;
+    step(.05);
+    assert.deepEqual(camera.position.toArray(), stopped);
+    assert.equal(keys.size, 0, "opening the menu clears any held keyboard input");
   });
 }

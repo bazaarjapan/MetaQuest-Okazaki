@@ -125,7 +125,7 @@
           <p id="device-control-note" class="movement-note" hidden>Questを検出：ドローン・モード2で開始します。VR中は左スティック＝昇降・旋回、右＝前後・左右。2D画面の「全画面」と、視界いっぱいのVR表示は別です。狭い画面では「設定」タブから「QuestでVRを見る」を押してください。</p>
           <button id="avatar-view" type="button" disabled>視点：一人称</button>
           <div class="move-setting">
-            <label><input id="free-move" type="checkbox" disabled aria-describedby="creative-help move-help" /><span>自由移動 <strong id="free-move-state" class="movement-state">OFF</strong><small><span class="desktop-copy">PCは初期ON・キーを離すと停止</span><span class="mobile-copy">指を離すと停止・Questはモード2</span></small></span></label>
+            <label><input id="free-move" type="checkbox" disabled aria-describedby="creative-help move-help" /><span>自由移動 <strong id="free-move-state" class="movement-state">OFF</strong><small><span class="desktop-copy">WASDで移動開始・キーを離すと停止</span><span class="mobile-copy">指を離すと停止・Questはモード2</span></small></span></label>
             <p id="move-help" hidden><span class="desktop-copy">WASD：前後左右 / R・F：上下 / Q・E：旋回。</span><span class="mobile-copy">左：上下・旋回 / 右：前後・左右。指を離すと停止。</span></p>
           </div>
           <p id="creative-help" hidden><span class="desktop-copy">WASD：移動 / Space：上昇 / Shift：下降 / F5：視点。Z長押し：ロケット離陸・加速、離すと滑空 / X：空中停止。画面クリックで見回す・Escで停止。</span><span class="mobile-copy">画面下の「移動」でスティックを表示。左で上下と旋回、右で前後左右に移動します。</span></p>
@@ -407,7 +407,7 @@
           </dl>
           <dl data-help-mode="drone" hidden>
             <dt>見回す</dt><dd>ドラッグで街を回転、ホイールで拡大・縮小します。</dd>
-            <dt>自由に移動</dt><dd>「見学」で「自由移動」をオンにし、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で前後左右、<kbd>R</kbd>・<kbd>F</kbd> で上下、<kbd>Q</kbd>・<kbd>E</kbd> で旋回します。</dd>
+            <dt>自由に移動</dt><dd>メニューを閉じて、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で前後左右に移動します。ドローンモードでは <kbd>R</kbd>・<kbd>F</kbd> で上下、<kbd>Q</kbd>・<kbd>E</kbd> で旋回します。</dd>
           </dl>
           <a href="/manual/#pc" target="_blank" rel="noopener">PCのキー操作一覧 ↗</a>
         </details>
@@ -425,7 +425,7 @@
           <summary>Meta QuestでVRに入る</summary>
           <dl>
             <dt>VRを始める</dt><dd>2D画面でログインして「QuestでVRを見る」を選びます。狭い画面では「設定」から開けます。</dd>
-            <dt>移動・停止</dt><dd>左スティックは上下・旋回、右は前後・左右。Bボタンで停止・再開します。</dd>
+            <dt>移動・停止</dt><dd>右スティックで前後左右に移動します。止まっている場合は右手のBを押して再開してください。左スティックは上昇・下降と旋回です。</dd>
             <dt>メニューを閉じる・開く</dt><dd>右上の「閉じる ×」に光線を合わせ、トリガーで閉じます。左手のXを短く押して離すと、開閉を切り替えます。</dd>
             <dt>パンチ</dt><dd>近くのアバターを向き、見学パネルの「パンチ」をコントローラーで選びます。</dd>
             <dt>2D画面に戻る</dt><dd>中央パネルの「2Dに戻る」をトリガーで選ぶか、Xボタンを1.5秒長押しします。</dd>
