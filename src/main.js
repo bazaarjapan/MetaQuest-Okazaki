@@ -13,6 +13,7 @@ import { castleGuideCopy } from "./castle-guide-copy.js";
 import { matchesCastleTile } from "./castle-site.js";
 import { createStationDistrict, stationDistrictHalfWidth } from "./station-district.js";
 import {createCitySurfaceMap,applyCityGroundMaterial} from './city-surface-map.js';
+import { loadLandCover } from "./land-cover.js";
 import { createLocationHud } from "./location-hud.js";
 import * as THREE from "three";
 import "./xr-dev.js";
@@ -60,7 +61,8 @@ import { createStreetScenery } from "./street-scenery.js";
 import { createAmbientTraffic } from "./ambient-traffic.js";
 import { createStreetKitLoader } from "./street-kit.js";
 import { createMovementAudio } from "./movement-audio.js";
-import { createCitySky, cityFogRange } from "./city-atmosphere.js";
+import { createCitySky } from "./city-atmosphere.js";
+import { createCityLight } from "./city-light.js";
 import { createWorldRadar } from "./world-radar.js";
 import { createExhibitLabels } from "./exhibit-labels.js";
 import "./style.css";
@@ -144,7 +146,7 @@ const stationLandmark = createStationLandmark(scene, async () => {
     stationSurveyVisual = createStationSurveyVisual(city.getObjectByName("Mesh-001"));
   }
   stationSurveyVisual?.setVisible(visible, quality.id !== "performance");
-  renderer.shadowMap.needsUpdate = true;
+  cityLight.invalidate();
 });
 scene.background = new THREE.Color("#dce9ee");
 scene.fog = new THREE.Fog("#dce9ee", 800, 1700);
@@ -169,7 +171,7 @@ try {
 }
 renderer.setPixelRatio(Math.min(devicePixelRatio, quality.dpr));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-const citySurfaceMap=createCitySurfaceMap(renderer);
+const citySurfaceMap=createCitySurfaceMap(renderer,{loadCover:loadLandCover});
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType("local-floor");
 renderer.xr.setFramebufferScaleFactor(quality.xrScale);
@@ -183,20 +185,7 @@ controls.dampingFactor = 0.08;
 controls.minDistance = 12;
 controls.maxDistance = 1100;
 controls.maxPolarAngle = Math.PI * 0.485;
-const skyLight = new THREE.HemisphereLight(0xdff2ff, 0x879080, 2.1);
-scene.add(skyLight);
-const sun = new THREE.DirectionalLight(0xfff2da, 2.3);
-sun.position.set(-200, 400, 150);
-sun.castShadow = true;
-sun.shadow.camera.left = sun.shadow.camera.bottom = -480;
-sun.shadow.camera.right = sun.shadow.camera.top = 480;
-sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 1100;
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.5;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.shadowMap.autoUpdate = false;
-scene.add(sun);
+const cityLight = createCityLight(scene, renderer);
 const city = new THREE.Group();
 scene.add(city);
 const regionGroup = new THREE.Group();
@@ -214,7 +203,7 @@ const higashiTown = createHigashiTownLandmark(scene);
 const okashoLandmark = createOkashoLandmark(scene, { onVisibility: regionStreamer.setOkashoReplacement });
 const okazakiPark = createOkazakiParkLandmark(scene, { onVisibility: regionStreamer.setParkReplacement });
 const nearField=createNearField(THREE,{maxAnisotropy:renderer.capabilities.getMaxAnisotropy(),citySurfaceUniforms:citySurfaceMap.uniforms,gameUniform:fieldUniform});
-const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding });
+const stationDistrict = createStationDistrict(scene, { hasBuilding: regionStreamer.hasBuilding, onShadowChange: cityLight.invalidate });
 let regionManifest = null, regionUiTime = 0, castleSiteReady = false, higashiSiteReady = false, okashoSiteReady = false, parkSiteReady = false;
 const textures = new Map();
 let detail = null, terrainMesh = null, terrainFile = "Texture-001.png";
@@ -277,7 +266,7 @@ let schoolUI;
 let placementEnvironment = { terrain: null, obstacles: [], bounds: [-320, -381, 315, 372], terrainMeshes: [] };
 const regionalPlacementEnvironment=createRegionalPlacementEnvironment({getCore:()=>placementEnvironment,getManifest:()=>regionManifest,getMeshes:()=>regionStreamer.getMeshes()});
 const stlPlacementEnvironment=candidate=>regionalPlacementEnvironment(candidate,{includeBuildings:false});
-const streetScenery=createStreetScenery({scene,getEnvironment:regionalPlacementEnvironment});
+const streetScenery=createStreetScenery({scene,getEnvironment:regionalPlacementEnvironment,onShadowChange:cityLight.invalidate});
 const vectorStreets=createVectorStreets({scene,citySurfaceUniforms:citySurfaceMap.uniforms,getIndex:mesh=>mesh===terrainMesh?placementEnvironment.terrain:null});
 const ambientTraffic=createAmbientTraffic({scene,getEnvironment:regionalPlacementEnvironment});
 const streetKit = createStreetKitLoader(geometries => {
@@ -452,12 +441,8 @@ function setTimeOfDay(value) {
   timeOfDay=value==="evening"?"evening":"day";
   const evening=timeOfDay==="evening";
   eveningUniform.value=evening?1:0;
-  Object.assign(scene.fog,cityFogRange(regionProfiles[quality.id].radius,evening));
   citySky.set(evening);
-  skyLight.color.set(evening?0xffd8bd:0xd7edff);skyLight.groundColor.set(evening?0x695e80:0x8a8978);skyLight.intensity=evening?1.4:1.7;
-  sun.color.set(evening?0xffad6d:0xffe7bf);sun.intensity=evening?2:2.3;
-  sun.position.set(evening?-380:-280,evening?100:330,150);
-  renderer.shadowMap.needsUpdate=true;$("#time-of-day").value=timeOfDay;
+  $("#time-of-day").value=timeOfDay;
   try{localStorage.setItem("okazaki-time-of-day",timeOfDay);}catch{}
 }
 try{setTimeOfDay(localStorage.getItem("okazaki-time-of-day"));}catch{setTimeOfDay("day");}
@@ -608,7 +593,6 @@ async function loadCity() {
   const manifest = await fetchChecked("/city/manifest.json", "json");
   stationPosition = manifest.station;
   vectorStreets.setDistrictCenter(stationPosition);
-  citySurfaceMap.uniforms.cityLandCenter.value.set(stationPosition[0],stationPosition[2]);
   // Detail assets are optional: the original published atlas remains a fallback.
   try { detail = await fetchChecked("/city/detail.json", "json"); } catch { detail = null; }
   for (const [i, p] of manifest.parts.entries()) {
@@ -680,6 +664,7 @@ async function loadCity() {
     city.add(mesh);
   }
   applyRenderQuality();
+  cityLight.invalidate();
   placementEnvironment = { terrain: createSurfaceIndex(terrainMesh.geometry.attributes.position.array,
       terrainMesh.geometry.index?.array),
     obstacles: city.children.filter((mesh) => mesh !== terrainMesh).map((mesh) =>
@@ -794,7 +779,6 @@ function applyRegionViewRange() {
   const radius = regionProfiles[quality.id].radius;
   camera.far = radius + 1200;
   camera.updateProjectionMatrix();
-  Object.assign(scene.fog,cityFogRange(radius,timeOfDay==='evening'));
   controls.maxDistance = radius + 500;
 }
 function drawDesktopRegionMap() {
@@ -900,13 +884,6 @@ function applyRenderQuality() {
   renderer.setPixelRatio(Math.min(devicePixelRatio, quality.dpr));
   renderer.xr.setFramebufferScaleFactor(quality.xrScale);
   renderer.xr.setFoveation(quality.foveation);
-  renderer.shadowMap.enabled = quality.id === "high";
-  if (!renderer.shadowMap.enabled && sun.shadow.map) {
-    sun.shadow.map.dispose();
-    sun.shadow.map = null;
-  }
-  sun.shadow.mapSize.set(2048, 2048);
-  renderer.shadowMap.needsUpdate = true;
   const qualityShortcut = $("#quality-shortcut");
   qualityShortcut.textContent = `画質：${quality.label}`;
   qualityShortcut.setAttribute("aria-label", `画質設定を開く（現在：${quality.label}）`);
@@ -1817,6 +1794,7 @@ renderer.setAnimationLoop((time, frame) => {
     vectorStreets.update({position:observer,quality:quality.id,enabled:fieldStyle==='game'&&!state.qualityLoading,terrain:[terrainMesh,...regionStreamer.getGroundMeshes()].filter(Boolean),terrainVersion:`${terrainMesh?.geometry.id}:${regionStreamer.getGroundMeshes().map(m=>m.geometry.id).join(',')}`,xr:state.xr});
     const editingWorld=adaptiveUi.getState().open||Boolean(document.querySelector('dialog[open]'));
     facadeAtlas.setLightweight(state.xr || quality.id === 'performance');
+    facadeAtlas.uniforms.fieldSky.value = scene.background?.isTexture ? scene.background : null;
     const sceneryEnabled = fieldStyle === "game" && !state.qualityLoading;
     const aroundDistrict = stationPosition && Math.max(Math.abs(observer.x - stationPosition[0]),
       Math.abs(observer.z - stationPosition[2])) <= stationDistrictHalfWidth + 420;
@@ -1914,7 +1892,11 @@ renderer.setAnimationLoop((time, frame) => {
     left: xrTracking.leftNeutral ? xrTracking.left?.gamepad : null,
     right: xrTracking.right?.gamepad,
   }, time);
-  if(state.ready)citySurfaceMap.update({position:userPosition(),terrain:[terrainMesh,...regionStreamer.getGroundMeshes()].filter(Boolean),buildings:[...city.children,...regionStreamer.getMeshes()].filter(m=>m.material?.userData?.fieldBuilding),quality:quality.id,xr:state.xr,enabled:fieldStyle==='game',time});
+  const renderPosition = userPosition();
+  if(state.ready)citySurfaceMap.update({position:renderPosition,terrain:[terrainMesh,...regionStreamer.getGroundMeshes()].filter(Boolean),buildings:[...city.children,...regionStreamer.getMeshes()].filter(m=>m.material?.userData?.fieldBuilding),quality:quality.id,xr:state.xr,enabled:fieldStyle==='game',time});
+  cityLight.update({position:renderPosition, quality:quality.id, game:fieldStyle==='game', xr:state.xr,
+    evening:timeOfDay==='evening', radius:regionProfiles[quality.id].radius, time,
+    buildingRevision:regionStreamer.getBuildingRevision()});
   renderer.render(scene, camera);
   if (panelInteractive && viewerPose) lastXRView = captureXRView(rig, viewerPose.transform);
 });
@@ -1983,6 +1965,7 @@ window.__okazaki = {
     xrGround: { ...xrGround },
     nearField:nearField.getState(),vectorStreets:vectorStreets.getState(),citySurface:citySurfaceMap.getState(),atmosphere:{fogNear:scene.fog.near,fogFar:scene.fog.far,windowGlow:eveningUniform.value},
     quality: { ...quality, terrainFile, shadows: renderer.shadowMap.enabled,
+      shadowSize: cityLight.sun.shadow.map?.width ?? 0,
       terrainSize: terrainMesh?.material.map?.image
         ? [terrainMesh.material.map.image.width, terrainMesh.material.map.image.height] : null,
       outline: quality.id !== "performance" },

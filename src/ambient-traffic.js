@@ -112,6 +112,7 @@ export function createAmbientTraffic({scene,getEnvironment}) {
         mesh.name = name;
         mesh.material.vertexColors = true;
         mesh.material.roughness = .74;
+        mesh.receiveShadow = true;
         return mesh;
       };
       authored = {

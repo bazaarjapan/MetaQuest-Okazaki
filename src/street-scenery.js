@@ -7,6 +7,43 @@ const extras=Object.freeze({performance:[0,0],balanced:[20,100],high:[40,360]});
 const authoredGrassLimits = {balanced:72, high:160};
 const headsetLimits = {tree:44, signal:6, light:13, grass:35};
 const signalColors = [0x50e4ba, 0xffca4d, 0xff5658];
+
+// One small, repeatable noise field for every tree. Averaging its mip levels
+// removes small leaf highlights at distance without adding transparent cards.
+function finishTreeCrowns(trees) {
+  let seed = 731;
+  const grain = Uint8Array.from({length:128*128}, () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed >>> 24;
+  });
+  const texture = new THREE.DataTexture(grain, 128, 128, THREE.RedFormat);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  for (const tree of trees) {
+    tree.material.onBeforeCompile = shader => {
+      shader.uniforms.leafGrain = {value:texture};
+      shader.vertexShader = 'varying vec3 vTreePoint;\n' + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        vTreePoint = position;
+        if (color.g > color.r) {
+          vec3 crown = normalize(position - vec3(0.,4.7,0.));
+          objectNormal = normalize(mix(objectNormal,crown,.84));
+        }`);
+      shader.fragmentShader = 'varying vec3 vTreePoint; uniform sampler2D leafGrain;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        if (diffuseColor.g > diffuseColor.r) {
+          float clump = texture2D(leafGrain,(vTreePoint.xy+vTreePoint.z*vec2(.4,-.75))*.043).r;
+          float leaf = texture2D(leafGrain,(vTreePoint.zy+vTreePoint.x*vec2(.6,.33))*.137).r;
+          float variation = clump*.74 + leaf*.59 - .665;
+          diffuseColor.rgb *= vec3(.89,1.,1.03) + vec3(1.3,1.,.73)*variation;
+        }`);
+    };
+  }
+  return texture;
+}
 const footprint=new Float32Array([-.35,0,-.35,.35,0,-.35,.35,0,.35,-.35,0,-.35,.35,0,.35,-.35,0,.35]);
 export function sceneryCandidates(entries,position,limit,radius=420) {
   if(!limit)return [];
@@ -29,7 +66,7 @@ function grassGeometry() {
   }
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.computeVertexNormals();return geometry;
 }
-export function createStreetScenery({scene,getEnvironment}) {
+export function createStreetScenery({scene,getEnvironment,onShadowChange=()=>{}}) {
   const group=new THREE.Group();group.name='decorative-street-scenery';scene.add(group);
   const matrix=new THREE.Object3D(),tint=new THREE.Color();
   const make=(geometry,color,count,basic=false)=>{
@@ -43,6 +80,7 @@ export function createStreetScenery({scene,getEnvironment}) {
     mesh.dispose();
   }
   const trunks=make(new THREE.CylinderGeometry(.18,.27,1,6),0x786044,180),crowns=make(new THREE.IcosahedronGeometry(1,1),0xffffff,180);
+  trunks.castShadow=crowns.castShadow=true;
   const poles=make(new THREE.CylinderGeometry(.10,.15,1,6),0x56636a,16),arms=make(new THREE.BoxGeometry(1,1,1),0x56636a,16);
   const boxes=make(new THREE.BoxGeometry(2.0,.72,.55),0x263238,16),backs=make(new THREE.BoxGeometry(2.2,.91,.12),0x253138,16);
   const lamps=[0x3ee0a4,0xffcf55,0xff5650].map(color=>make(new THREE.SphereGeometry(.23,8,6),color,16,true));
@@ -64,11 +102,11 @@ export function createStreetScenery({scene,getEnvironment}) {
   }
   animateGrass(grass);
   let data=null,queue=[],prepared=null,last=-Infinity,mode='',loaded=false,visible=true,occupiedKey='',signalAngles=[],lastLights=-Infinity,lastPosition=null,groundVersion;
-  let authored = null, objectsReference;
+  let authored = null, objectsReference, leafTexture;
   function put(mesh,index,x,y,z,sx,sy,sz,angle=0) {
     matrix.position.set(x,y,z);matrix.rotation.set(0,angle,0);matrix.scale.set(sx,sy,sz);matrix.updateMatrix();mesh.setMatrixAt(index,matrix.matrix);mesh.count=index+1;mesh.instanceMatrix.needsUpdate=true;
   }
-  function reset(){queue=[];prepared=null;group.children.forEach(m=>m.count=0);signalAngles=[];lastPosition=null;}
+  function reset(){queue=[];prepared=null;group.children.forEach(m=>m.count=0);signalAngles=[];lastPosition=null;onShadowChange();}
   function putAuthored(kind, index, x, y, z, angle) {
     const seed = Math.abs(Math.floor(x * 57.17 + z * 110.93));
     if (kind === "signal") {
@@ -113,6 +151,8 @@ export function createStreetScenery({scene,getEnvironment}) {
         light: prop("street-light", 40),
       };
       authored.grass.forEach(animateGrass);
+      leafTexture = finishTreeCrowns(authored.trees);
+      for (const mesh of [...authored.trees, authored.light, authored.signal]) mesh.castShadow=mesh.receiveShadow=true;
       authored.lens.name = "signal-lens";
       [trunks, crowns, poles, arms, boxes, backs, ...lamps, lightPoles, lightArms, lightHeads, grass].forEach(release);
       reset();
@@ -173,7 +213,7 @@ export function createStreetScenery({scene,getEnvironment}) {
           }
         }
         if (!authored) for (const mesh of [grass, crowns]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
-        prepared=null;lastLights=-Infinity;
+        prepared=null;lastLights=-Infinity;onShadowChange();
         if (authored) for (const mesh of [...authored.trees, ...authored.grass]) {
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
@@ -201,6 +241,6 @@ export function createStreetScenery({scene,getEnvironment}) {
       litHalos: visible && lightHalos.visible ? lightHalos.count : 0,
       pending: queue.length, models: authored ? "blender" : "simple",
     }),
-    dispose(){[...group.children].forEach(release);group.removeFromParent();}
+    dispose(){leafTexture?.dispose();[...group.children].forEach(release);group.removeFromParent();}
   };
 }

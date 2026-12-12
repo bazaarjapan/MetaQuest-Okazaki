@@ -47,7 +47,15 @@ export function applyDistrictStreetFinish(shader, layer, station, strength) {
                   * smoothstep(0.03, 0.03 + sideAA, shoulder) * gutter;
       float slats = smoothstep(0.18, 0.8, cos(along * 105.0)) * (1.0 - smoothstep(0.02, 0.055, aa));
       vec3 concrete = diffuseColor.rgb * mix(1.06 + curb * 0.18, 0.69, gutter) * (1.0 - 0.21 * joint - 0.28 * edge);
-      vec3 finishColor = mix(concrete, vec3(0.095, 0.114, 0.115) * (1.0 - 0.58 * slats), grate);`;
+      vec3 finishColor = mix(concrete, vec3(0.095, 0.114, 0.115) * (1.0 - 0.58 * slats), grate);
+      // On broad streets, run the tactile strip along the measured kerb.
+      if (shoulder > .60 && vStreetMeasure.z >= 5.) {
+        float strip = 1.-smoothstep(.138,.153+sideAA,abs(shoulder-1.32));
+        float rib = cos((shoulder-1.32)*104.72)*(1.-smoothstep(.012,.047,sideAA));
+        float seam = (1.-smoothstep(.005,.006+aa,abs(mod(along+.15,.30)-.15)))*(1.-smoothstep(.014,.07,aa));
+        vec3 walk = concrete*vec3(.79,.77,.76)*(1.-seam*.14);
+        finishColor = mix(walk,vec3(.71,.46,.097)*(1.+.17*rib-.24*seam),strip);
+      }`;
   } else {
     const ballast = layer === 2;
     finish = `
@@ -64,8 +72,8 @@ export function applyDistrictStreetFinish(shader, layer, station, strength) {
       float worn = 1.0 - smoothstep(0.19, 0.64, lane);
       float edge = smoothstep(0.57, 0.95, across / max(vStreetMeasure.z, 1.0));
       float repairs = districtStone(vStreetWorld.xz * 0.36);
-      vec3 finishColor = diffuseColor.rgb * (1.0 + worn * 0.095 - edge * 0.10
-        + (repairs - 0.5) * 0.07 + (grain - 0.5) * resolved * 0.17);
+      vec3 finishColor = diffuseColor.rgb * (.95 + worn * 0.15 - edge * 0.18
+        + (repairs - 0.5) * 0.13 + (grain - 0.5) * resolved * 0.38);
       `}`;
   }
   shader.fragmentShader = `
