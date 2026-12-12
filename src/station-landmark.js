@@ -45,7 +45,10 @@ export function createStationLandmark(scene, loadModel, onArchitectureVisible = 
         updateClockVisibility();
       }
       loaded.traverse(child => {
-        if (child.isMesh) meshes++;
+        if (child.isMesh) {
+          child.castShadow = child.receiveShadow = true;
+          meshes++;
+        }
       });
       scene.add(loaded);
       model = loaded;

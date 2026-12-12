@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {createCitySurfaceMap,applyCityGroundMaterial,attachCitySurfaceShader} from '../src/city-surface-map.js';
 import {createFieldBuildingMaterial,decorateBuildingGeometry} from '../src/field-style.js';
 import {createVectorStreets} from '../src/vector-streets.js';
+import {neutralFacadeUniforms} from '../src/facade-material.js';
 
 // Actual WebGL checks. In particular, a bounding-box mask would incorrectly
 // erase the road in the open corner of this L-shaped building.
@@ -27,25 +28,40 @@ export function checkCitySurfaceRendering(){
  const before=map.getState().updates;for(let i=0;i<100;i++)map.update({...options,time:1000+i});const cached=map.getState().updates===before;
  map.update({...options,buildings:[],time:1500});render();const afterUnload=pixel(-5,4);
  map.update({...options,time:1900});
+ // Sample the same point under a paved land-cover cell, vegetation and photo mode.
+ const patch=new THREE.DataTexture(new Uint8Array([0,150,0,255]),1,1);
+ patch.needsUpdate=true;
+ const previous=map.uniforms.cityCover.value;
+ terrain.material.color.setHex(0x94ad78);
+ map.uniforms.cityCover.value=patch;map.uniforms.cityCoverReady.value=1;
+ render();const paved=pixel(10,-12),road=pixel(6,4);
+ patch.image.data[0]=255;patch.needsUpdate=true;
+ render();const grass=pixel(10,-12);
+ game.value=0;render();const photo=pixel(10,-12);
+ game.value=1;map.uniforms.cityCoverReady.value=0;map.uniforms.cityCover.value=previous;
+ terrain.material.color.setHex(0x555555);patch.dispose();
  // Read the encoded measured elevation through the same shader helper used by
  // facades, rather than comparing a JavaScript reimplementation of the math.
  const diagnostic=new THREE.ShaderMaterial({vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'void main(){float error=abs(cityHeight(vec2(0.),0.)-20.);gl_FragColor=error<.01?vec4(0.,1.,0.,1.):vec4(1.,0.,0.,1.);}'});
  diagnostic.onBeforeCompile=s=>attachCitySurfaceShader(s,map.uniforms);
  const probe=new THREE.Mesh(new THREE.PlaneGeometry(40,40),diagnostic);probe.rotation.x=-Math.PI/2;probe.position.y=30;scene.add(probe);render();const measured=pixel(0,0);scene.remove(probe);
- // Same original wall, with/without correction. A formerly half-buried window
- // at 20.2m must disappear; a complete visible first-floor window at 21.6m
- // must appear. The source base remains 18m and the roof remains 26m.
+ // The first bay is a clerestory at 19.78–20.43 m. At the measured ground
+ // (20 m) its bottom moves to 20.12 m. A blue test atlas isolates the opening
+ // from the changing colours of the real blinds and reflected panorama.
  const wallGeometry=new THREE.PlaneGeometry(12,8);wallGeometry.translate(0,22,0);decorateBuildingGeometry(THREE,wallGeometry);
- const material=createFieldBuildingMaterial(THREE,game,{citySurfaceUniforms:map.uniforms}),wall=new THREE.Mesh(wallGeometry,material),wallScene=new THREE.Scene();wallScene.add(wall,new THREE.AmbientLight(0xffffff,3));
+ const blue=new THREE.DataTexture(new Uint8Array([15,68,230,255]),1,1);blue.needsUpdate=true;
+ const facadeUniforms={...neutralFacadeUniforms,fieldFacadeAtlas:{value:blue},fieldFacadeReady:{value:1}};
+ const material=createFieldBuildingMaterial(THREE,game,{citySurfaceUniforms:map.uniforms,facadeUniforms}),wall=new THREE.Mesh(wallGeometry,material),wallScene=new THREE.Scene();wallScene.add(wall,new THREE.AmbientLight(0xffffff,3));
  const wallCamera=new THREE.OrthographicCamera(-6,6,4,-4,.1,100);wallCamera.position.set(0,22,20);wallCamera.lookAt(0,22,0);
  const wallRender=()=>{renderer.setRenderTarget(target);renderer.render(wallScene,wallCamera);renderer.readRenderTargetPixels(target,0,0,256,256,pixels);};
- const wallPixel=y=>{const i=(Math.floor((y-18)/8*256)*256+Math.floor(6.5/12*256))*4;return [...pixels.slice(i,i+3)];};
- wallRender();const correctedLow=wallPixel(20.2),correctedWindow=wallPixel(21.6);
- map.uniforms.cityReady.value=0;wallRender();const formerLow=wallPixel(20.2),formerWindow=wallPixel(21.6);map.uniforms.cityReady.value=1;
+ const wallPixel=y=>{const i=(Math.floor((y-18)/8*256)*256+Math.floor(9.75/12*256))*4;return [...pixels.slice(i,i+3)];};
+ wallRender();const correctedLow=wallPixel(20.02),correctedWindow=wallPixel(20.62);
+ map.uniforms.cityReady.value=0;wallRender();const formerLow=wallPixel(20.02),formerWindow=wallPixel(20.62);map.uniforms.cityReady.value=1;
+ blue.dispose();
  map.update({...options,xr:true,time:2000});const xr=map.getState();
  map.update({...options,enabled:false,time:3000});const released=map.getState();
  const unchanged=source===JSON.stringify(buildings.map(m=>[...m.geometry.attributes.position.array]));
  const glError=renderer.getContext().getError();
- const result={covered,openCorner,underBridge,buriedBuilding,afterUnload,measured,correctedLow,correctedWindow,formerLow,formerWindow,restored,cached,xr,released,unchanged,shaderErrors,glError};
+ const result={paved,grass,photo,road,covered,openCorner,underBridge,buriedBuilding,afterUnload,measured,correctedLow,correctedWindow,formerLow,formerWindow,restored,cached,xr,released,unchanged,shaderErrors,glError};
  streets.dispose();map.dispose();target.dispose();terrain.geometry.dispose();terrain.material.dispose();buildings.forEach(m=>{m.geometry.dispose();m.material.dispose();});probe.geometry.dispose();diagnostic.dispose();wallGeometry.dispose();material.dispose();renderer.dispose();renderer.forceContextLoss();return result;
 }

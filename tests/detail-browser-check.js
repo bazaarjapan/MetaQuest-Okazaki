@@ -12,9 +12,9 @@
   assert(state().version === "1.10.22", "current-detail-release-loaded", state().version);
   for (const [id, size, shadows, outline] of [
     ["performance", [768, 512], false, false],
-    ["balanced", [1536, 1024], false, true],
+    ["balanced", [1536, 1024], state().field.style === "game", true],
     ["high", [3072, 2048], true, true],
-    ["balanced", [1536, 1024], false, true],
+    ["balanced", [1536, 1024], state().field.style === "game", true],
     ["high", [3072, 2048], true, true],
   ]) {
     selector.value = id;

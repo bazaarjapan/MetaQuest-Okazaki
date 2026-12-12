@@ -31,7 +31,7 @@ export function createVectorStreets({scene,fetchImpl=globalThis.fetch,getIndex=(
   const compile=material.onBeforeCompile;
   material.onBeforeCompile=shader=>{compile(shader);applyDistrictStreetFinish(shader,i,districtStation,districtStrength);if(citySurfaceUniforms&&[0,1,5].includes(i)){attachCitySurfaceShader(shader,citySurfaceUniforms);shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a*=1.-cityBuilding(vStreetWorld.xz);');}};
   material.customProgramCacheKey=()=> 'draped-vector-streets-v4-'+i+(citySurfaceUniforms&&[0,1,5].includes(i)?'-clearance':'');
-  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),material);mesh.renderOrder=i+1;mesh.frustumCulled=false;group.add(mesh);return mesh;
+  const mesh=new THREE.Mesh(new THREE.BufferGeometry(),material);mesh.receiveShadow=true;mesh.renderOrder=i+1;mesh.frustumCulled=false;group.add(mesh);return mesh;
  });
  let data=null,segments=[],version='',last=null,pending=null,shown=0,checks=0,manifest=null,revision=0,disposed=false;
  const resident=new Map(),loading=new Map(),failures=new Map();
@@ -68,7 +68,7 @@ export function createVectorStreets({scene,fetchImpl=globalThis.fetch,getIndex=(
   const {a,b,width,kind,along,length}=task,point=d=>[a[0]+(b[0]-a[0])*d/length,a[1]+(b[1]-a[1])*d/length];
   const join=Math.min(.15,length*.25),start=point(-join),finish=point(length+join);
   if(kind==='road'){
-   draw(buffers,grounds,0,streetRectangle(start,finish,width+1.44),task);
+   draw(buffers,grounds,0,streetRectangle(start,finish,width+(width>=10?4.20:1.44)),task);
    draw(buffers,grounds,1,streetRectangle(start,finish,width),task);
     if(width>=6)for(let d=Math.floor(along/9)*9-along;d<length;d+=9){const start=Math.max(0,d),end=Math.min(d+4,length);if(end<=start)continue;const mid=point((start+end)/2);if(!data.junctions.some(j=>Math.hypot(mid[0]-j.point[0],mid[1]-j.point[1])<j.radius))draw(buffers,grounds,5,streetRectangle(point(start),point(end),.16));}
   }else{

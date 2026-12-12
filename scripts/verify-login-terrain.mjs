@@ -51,8 +51,9 @@ try{
  await browser('screenshot','test-results/roads-detail-east.png');
  await browser('click','#simple-menu');await browser('click','[data-view=west]');await browser('click','#panel-close');await delay(1500);
  await browser('screenshot','test-results/roads-detail-west.png');
+ const daytimeFog=await evaluate('window.__okazaki.getState().atmosphere.fogFar');
  await browser('click','#simple-menu');await browser('click','#tab-settings');await browser('select','#time-of-day','evening');await browser('click','#panel-close');await delay(1000);
- check('evening switches warm windows, streetlight halos and haze',await evaluate("window.__okazaki.getState().atmosphere.windowGlow===1 && window.__okazaki.getState().atmosphere.fogNear===650"));
+ check('evening switches warm windows and haze',await evaluate(`window.__okazaki.getState().atmosphere.windowGlow===1 && window.__okazaki.getState().atmosphere.fogFar<${daytimeFog}`));
  await browser('screenshot','test-results/evening-warm-city.png');
  await browser('click','#simple-menu');await browser('click','#tab-settings');await browser('select','#time-of-day','day');await browser('click','#panel-close');
  await browser('click','#simple-menu');await browser('click','#tab-observe');

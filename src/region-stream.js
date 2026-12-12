@@ -4,6 +4,7 @@ import { applyLiveTerrainHeight } from "./terrain-height.js";
 import { createFieldBuildingMaterial,decorateBuildingGeometry } from "./field-style.js";
 import { terrainBoundaryLoops, coreSeamWall, stitchTerrainToCore } from "./terrain-boundary.js";
 import { applyCityGroundMaterial } from './city-surface-map.js';
+import { coverRegion } from './land-cover.js';
 import { keepCastleProxyRaycast, prepareCastlePlaceholder, setCastlePlaceholderHidden } from "./castle-site.js";
 import { prepareHigashiPlaceholder } from "./higashi-survey.js";
 import { prepareOkashoPlaceholder } from "./okasho-survey.js";
@@ -370,7 +371,7 @@ export function createRegionStreamer(THREE, parentGroup, {
       material = tile.type === "terrain"
         ? new THREE.MeshStandardMaterial({ color: map ? 0xffffff : 0x879080, map, roughness: 1, metalness: 0 })
         : buildingMaterial;
-      if(tile.type==='terrain'&&citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,fieldUniform);
+      if(tile.type==='terrain'&&citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,fieldUniform,coverRegion(tile));
       const mesh = new THREE.Mesh(geometry, material);
       if (castlePlaceholder) keepCastleProxyRaycast(mesh);
       if (surveyPlaceholder) keepSurveyProxyRaycast(mesh, surveyPlaceholder);
@@ -383,8 +384,8 @@ export function createRegionStreamer(THREE, parentGroup, {
         seam=new THREE.Mesh(seamGeometry,seamMaterial);seam.name='core-terrain-height-seam';mesh.add(seam);
       }
       mesh.name = `region-${tile.type}-${tile.id}`;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
+      mesh.castShadow = fieldUniform.value > .5 && tile.type === "building";
+      mesh.receiveShadow = fieldUniform.value > .5;
       mesh.userData.regionType = tile.type;
       mesh.userData.regionTileId = tile.id;
       if (groundedTriangles) mesh.userData.higashiGroundedTriangles = groundedTriangles;

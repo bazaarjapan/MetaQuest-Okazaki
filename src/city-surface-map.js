@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { stationDistrictHalfWidth } from './station-district.js';
+import { coverAtlas, coverTransform } from './land-cover.js';
 
 // A bounded, local top-down view of the actual loaded geometry. Neither source
 // vertices nor collision geometry are changed. Both road layers and their baked
@@ -35,47 +35,93 @@ export function attachCitySurfaceShader(shader,uniforms){
  Object.assign(shader.uniforms,uniforms);shader.fragmentShader=citySurfaceGLSL+shader.fragmentShader;
 }
 
-export function applyCityGroundMaterial(material,uniforms,gameUniform){
+export function applyCityGroundMaterial(material,uniforms,gameUniform,box=coverAtlas.core,rect){
  if(!material||material.userData?.cityGround)return;
  const before=material.onBeforeCompile,key=material.customProgramCacheKey();
  material.userData.cityGround=true;
+ material.userData.cityCoverBox=box;
  material.onBeforeCompile=shader=>{
   before?.(shader);attachCitySurfaceShader(shader,uniforms);shader.uniforms.cityGame=gameUniform;
-  shader.vertexShader='varying vec3 vCityGroundWorld;\n'+shader.vertexShader;
-  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCityGroundWorld=(modelMatrix*vec4(position,1.)).xyz;');
+  shader.uniforms.cityCoverRect={value:new THREE.Vector4(...coverTransform(box,rect))};
+  const [x,y,w,h]=box??[0,0,1,1];
+  shader.uniforms.cityCoverBounds={value:new THREE.Vector4(x+.5,y+.5,x+w-.5,y+h-.5)};
+  shader.vertexShader='uniform vec4 cityCoverRect; varying vec2 vCityCover; varying vec3 vCityGroundWorld;\n'+shader.vertexShader;
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    vCityGroundWorld=(modelMatrix*vec4(position,1.)).xyz;
+    vCityCover=cityCoverRect.xy+uv*cityCoverRect.zw;`);
   shader.fragmentShader=`
    uniform float cityGame;
    uniform float cityLandDetail;
-   uniform vec2 cityLandCenter;
+   uniform float cityCoverReady;
+   uniform sampler2D cityCover;
+   uniform vec4 cityCoverRect;
+   uniform vec4 cityCoverBounds;
+   varying vec2 vCityCover;
    varying vec3 vCityGroundWorld;
+   float groundGrain(vec2 cell) {
+     vec3 p=fract(vec3(cell.xyx)*.1031);
+     p+=dot(p,p.yzx+33.33);
+     return fract((p.x+p.y)*p.z);
+   }
   `+shader.fragmentShader;
   shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    if (cityGame > .5) {
-     vec2 meadow = vCityGroundWorld.xz;
-     if (cityLandDetail > 0.0) {
-       vec2 extent = abs(meadow - cityLandCenter);
-       float inside = 1.0 - smoothstep(${stationDistrictHalfWidth-8}.0,${stationDistrictHalfWidth}.0,max(extent.x,extent.y));
-       float close = 1.0 - smoothstep(45.0,125.0,distance(cameraPosition,vCityGroundWorld));
-       vec3 turf = diffuseColor.rgb;
-       float green = smoothstep(.018,.064,min(turf.g - turf.r,turf.g - turf.b));
-       float coverage = inside * close * green * cityLandDetail;
-       if (coverage > 0.0) {
-         float patches = sin(dot(meadow,vec2(.72,.46))) * sin(dot(meadow,vec2(-.38,.89)));
-         float dry = smoothstep(.1,.95,patches + .22*sin(dot(meadow,vec2(.31,-.15))));
-         vec3 colours = mix(turf * vec3(.92,1.02,.92),turf * vec3(1.16,1.06,.79),dry);
-         diffuseColor.rgb = mix(turf,colours,coverage);
+     vec2 groundPoint = vCityGroundWorld.xz;
+     vec3 base = diffuseColor.rgb;
+     // Modify the green fill only. Preserve mapped roads, rail, water and markings.
+     float land = smoothstep(.035,.091,min(base.g-base.r,base.g-base.b));
+     float width = max(fwidth(groundPoint.x),fwidth(groundPoint.y));
+     if (cityCoverReady > .5 && cityCoverRect.z > 0.0 && land > 0.0) {
+       vec2 size = vec2(${coverAtlas.width}.0,${coverAtlas.height}.0);
+       vec2 sampleAt = clamp(vCityCover,cityCoverBounds.xy,cityCoverBounds.zw);
+       vec3 cover = texture2D(cityCover,sampleAt/size).rgb;
+       float grass = smoothstep(.18,.66,cover.r);
+       float earth = smoothstep(.12,.72,cover.b);
+       vec3 paved = mix(vec3(.228,.243,.257),vec3(.43,.414,.376),smoothstep(.21,.76,cover.g));
+       vec3 verge = mix(vec3(.34,.26,.17),vec3(.155,.268,.096),grass);
+       vec3 finish = mix(paved,verge,max(earth,grass));
+       float detail = cityLandDetail*(1.0-smoothstep(20.,72.,distance(cameraPosition,vCityGroundWorld)));
+       if(detail>0.0) {
+         vec2 paving = mat2(.996,-.089,.089,.996)*groundPoint/1.2;
+         vec2 joint = abs(fract(paving+.5)-.5);
+         float gap = (1.-smoothstep(.004,.004+max(.002,width),min(joint.x,joint.y)))*(1.-smoothstep(.02,.10,width));
+         float slab = (groundGrain(floor(paving))-.5)*.095-gap*.29;
+         float grit = (groundGrain(floor(groundPoint*54.))-.5)*(1.-smoothstep(.005,.021,width));
+         finish *= 1.+detail*(slab*(1.-max(earth,grass)) + grit*(.29+grass*.49));
+         // Reuse the nearby building mask for soft contact shade at wall bases.
+         vec2 uvBase=cityUV(groundPoint), radius=vec2(.82/citySpan,0.);
+         float shelter=texture2D(cityBuildings,uvBase+radius.xy).r+texture2D(cityBuildings,uvBase-radius.xy).r
+                     + texture2D(cityBuildings,uvBase+radius.yx).r+texture2D(cityBuildings,uvBase-radius.yx).r;
+         finish *= 1.-min(.62,shelter*.25)*detail*cityInside(uvBase);
        }
+       diffuseColor.rgb = mix(base,finish,land);
      }
-     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.53,.57,.51),cityBuilding(meadow));
+     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.198,.195),cityBuilding(groundPoint));
    }`);
  };
- material.customProgramCacheKey=()=>key+':city-ground-clearance-v2';material.needsUpdate=true;
+ material.customProgramCacheKey=()=>key+':city-ground-cover-v3';material.needsUpdate=true;
 }
 
-export function createCitySurfaceMap(renderer){
+export function createCitySurfaceMap(renderer,{loadCover}={}){
  const empty=new THREE.DataTexture(new Uint8Array(4),1,1);empty.needsUpdate=true;
  const uniforms={cityBuildings:{value:empty},cityGround:{value:empty},cityOrigin:{value:new THREE.Vector2()},citySpan:{value:768},cityTexel:{value:1},cityReady:{value:0},
-  cityLandCenter:{value:new THREE.Vector2(1e8,1e8)},cityLandDetail:{value:0}};
+  cityCover:{value:empty},cityCoverReady:{value:0},cityLandDetail:{value:0}};
+ let coverEnabled=false, coverPending=false;
+ function setCoverEnabled(enabled){
+  if(!loadCover||coverEnabled===enabled)return;
+  coverEnabled=enabled;
+  if(enabled&&!coverPending){
+   // Reuse the existing game map when the optional finish is unavailable.
+   coverPending=true;
+   loadCover().then(texture=>{
+    coverPending=false;
+    if(!coverEnabled||uniforms.cityCoverReady.value){texture.dispose();return;}
+    uniforms.cityCover.value=texture;uniforms.cityCoverReady.value=1;
+   }).catch(()=>{coverPending=false;});
+  }else if(!enabled&&uniforms.cityCoverReady.value){
+   uniforms.cityCover.value.dispose();uniforms.cityCover.value=empty;uniforms.cityCoverReady.value=0;
+  }
+ }
  const groundScene=new THREE.Scene(),buildingScene=new THREE.Scene();
  const camera=new THREE.OrthographicCamera(-384,384,384,-384,.1,5000);camera.up.set(0,0,-1);
  const groundMaterial=new THREE.ShaderMaterial({side:THREE.DoubleSide,toneMapped:false,
@@ -104,6 +150,7 @@ export function createCitySurfaceMap(renderer){
  }
  function update({position,terrain=[],buildings=[],quality='high',xr=false,enabled=true,time=performance.now()}){
   if(disposed)return;
+  setCoverEnabled(enabled&&quality!=='performance');
   uniforms.cityLandDetail.value=enabled&&!xr&&quality!=='performance'?1:0;
   if(!enabled){
    uniforms.cityReady.value=0;
@@ -131,6 +178,6 @@ export function createCitySurfaceMap(renderer){
    renderer.setRenderTarget(saved.target);renderer.setViewport(saved.viewport);renderer.setScissor(saved.scissor);renderer.setScissorTest(saved.scissorTest);renderer.setClearColor(saved.clear,saved.alpha);renderer.autoClear=saved.autoClear;renderer.xr.enabled=saved.xr;
   }
  }
- return {uniforms,update,getState:()=>({ready:Boolean(uniforms.cityReady.value),size,footprintSize:size*2,textureBytes:size*size*8,estimatedBytes:size*size*12,updates,terrain:groundScene.children.length,buildings:buildingScene.children.length}),
-  dispose(){if(disposed)return;disposed=true;groundScene.clear();buildingScene.clear();buildingsTarget?.dispose();groundTarget?.dispose();empty.dispose();groundMaterial.dispose();buildingMaterial.dispose();anchoredBuildingMaterial.dispose();}};
+ return {uniforms,update,getState:()=>({ready:Boolean(uniforms.cityReady.value),coverReady:Boolean(uniforms.cityCoverReady.value),coverBytes:uniforms.cityCoverReady.value*coverAtlas.width*coverAtlas.height*4,size,footprintSize:size*2,textureBytes:size*size*8,estimatedBytes:size*size*12,updates,terrain:groundScene.children.length,buildings:buildingScene.children.length}),
+  dispose(){if(disposed)return;disposed=true;setCoverEnabled(false);groundScene.clear();buildingScene.clear();buildingsTarget?.dispose();groundTarget?.dispose();empty.dispose();groundMaterial.dispose();buildingMaterial.dispose();anchoredBuildingMaterial.dispose();}};
 }

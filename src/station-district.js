@@ -81,7 +81,7 @@ async function parseModel(bytes) {
   catch (error) { release(scene); throw error; }
 }
 
-export function createStationDistrict(scene, { fetchImpl = fetch, parse = parseModel, hasBuilding = () => false } = {}) {
+export function createStationDistrict(scene, { fetchImpl = fetch, parse = parseModel, hasBuilding = () => false, onShadowChange = () => {} } = {}) {
   const group = new Group();
   group.name = "station-district";
   scene.add(group);
@@ -158,7 +158,9 @@ export function createStationDistrict(scene, { fetchImpl = fetch, parse = parseM
       const bytes = await checkedBytes(tile, task);
       model = await parse(bytes);
       if (task.signal.aborted || !wanted.includes(tile) || !tile.regionBuildings.every(hasBuilding)) return;
+      model.traverse(mesh => { if (mesh.isMesh) mesh.castShadow = mesh.receiveShadow = true; });
       group.add(model);
+      onShadowChange();
       resident.set(tile.id, {model, tile});
       refreshSurfaces();
       model = null;
@@ -186,6 +188,7 @@ export function createStationDistrict(scene, { fetchImpl = fetch, parse = parseM
     for (const [id, entry] of resident) if (!ids.has(id)) {
       release(entry.model);
       resident.delete(id);
+      onShadowChange();
     }
     refreshSurfaces();
     pump();

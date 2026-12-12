@@ -89,7 +89,8 @@ export function createNearField(THREE,{fetchImpl=globalThis.fetch,maxAnisotropy=
       geometry.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(next.normals),3));
       geometry.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(next.uv),2));
       material=new THREE.MeshStandardMaterial({map:texture,roughness:1,metalness:0,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
-      if(citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,gameUniform);
+      if(citySurfaceUniforms)applyCityGroundMaterial(material,citySurfaceUniforms,gameUniform,
+        next.source.material.userData.cityCoverBox,next.rect);
       mesh=new THREE.Mesh(geometry,material);mesh.name='near-field-detail';mesh.receiveShadow=next.source.receiveShadow;
       // Child transform keeps exact alignment even if a source group moves.
       next.source.add(mesh);
