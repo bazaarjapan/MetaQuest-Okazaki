@@ -1,4 +1,4 @@
-// Local-only browser gate: the real production Worker bundle, built dist files,
+// Local-only browser gate: the real production Worker bundle, built assets,
 // and temporary Miniflare/workerd D1 + R2 + SQLite Durable Objects. Nothing here
 // is a production login bypass, Google login test, remote binding or deployment.
 //
@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { assetRoot, workerRoot } from "./lib/cloudflare-output.mjs";
 import { Log, LogLevel, Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { LIMITS } from "../worker/school-common.mjs";
 import { CORE_SOURCE_HASHES, loadCorePlacement } from "../worker/placement-source.mjs";
@@ -53,25 +53,25 @@ function matchesAssetRule(pattern, pathname) {
   return pattern.endsWith("*") ? pathname.startsWith(pattern.slice(0, -1)) : pathname === pattern;
 }
 
-// Whitelist every real dist file at startup; reject symlinks and decoded path
+// Whitelist every real asset at startup; reject symlinks and decoded path
 // traversal/backslashes before reading any bytes. There is no SPA error fallback.
-export async function createDistAssetService(directory = resolve(root, "dist")) {
+export async function createDistAssetService(directory = assetRoot) {
   const base = await realpath(directory), files = new Map();
   async function walk(current) {
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const file = resolve(current, entry.name);
-      if (entry.isSymbolicLink()) throw Error("Local browser gate refuses symlinked dist assets");
+      if (entry.isSymbolicLink()) throw Error("Local browser gate refuses symlinked assets");
       if (entry.isDirectory()) { await walk(file); continue; }
       if (!entry.isFile()) continue;
       const actual = await realpath(file);
-      if (!actual.startsWith(`${base}${sep}`)) throw Error("Dist asset escapes its verified root");
+      if (!actual.startsWith(`${base}${sep}`)) throw Error("Asset escapes its verified root");
       const key = `/${relative(base, actual).split(sep).join("/")}`;
       const bytes = await readFile(actual);
       files.set(key, { filename: actual, bytes: bytes.byteLength, sha256: digest(bytes) });
     }
   }
   await walk(base);
-  if (!files.has("/index.html")) throw Error("Built dist/index.html is missing. Run npm run build before the browser gate.");
+  if (!files.has("/index.html")) throw Error("Built index.html is missing. Run npm run build before the browser gate.");
   const rules = parseAssetHeaders(files.has("/_headers") ? await readFile(files.get("/_headers").filename, "utf8") : "");
   const manifest = [...files].sort(([a], [b]) => a.localeCompare(b)).map(([path, file]) => ({ path, bytes: file.bytes, sha256: file.sha256 }));
   async function fetchAsset(request) {
@@ -87,7 +87,7 @@ export async function createDistAssetService(directory = resolve(root, "dist")) 
     const file = files.get(path);
     if (!file) return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } });
     const bytes = await readFile(file.filename);
-    if (digest(bytes) !== file.sha256) return new Response("Dist changed during the browser gate; rebuild and restart it", { status: 409 });
+    if (digest(bytes) !== file.sha256) return new Response("Assets changed during the browser gate; rebuild and restart it", { status: 409 });
     const headers = new Headers({ "Content-Type": mimeTypes[extname(path).toLowerCase()] ?? "application/octet-stream",
       "X-Content-Type-Options": "nosniff" });
     for (const rule of rules) if (matchesAssetRule(rule.pattern, pathname)) {
@@ -174,9 +174,7 @@ export async function createBrowserCubeFixture(assets) {
 export async function startSchoolBrowserServer({ singleClassroom = process.argv.includes("--single-classroom"), liveDem = process.argv.includes("--live-dem") } = {}) {
   await ensurePortFree();
   const assets = await createDistAssetService();
-  const compilation = await build({ absWorkingDir: root, entryPoints: ["worker/index.mjs"], bundle: true,
-    write: false, platform: "browser", format: "esm", target: "es2022", logLevel: "silent" });
-  const script = compilation.outputFiles[0].text, runId = randomUUID();
+  const script = await readFile(resolve(workerRoot, "bundle/index.js"), "utf8"), runId = randomUUID();
   const cubeFile = resolve(root, `.cache/school-browser-cube-${runId}.stl`);
   let mf, outboundAttempts = 0, disposed = false;
   const temporaryFixture = `${fixturePath}.${runId}.tmp`;

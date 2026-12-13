@@ -18,7 +18,7 @@ try{
  server=await startSchoolBrowserServer({singleClassroom:true});
  const fixtures=JSON.parse(await readFile('.cache/school-browser-fixtures.json','utf8'));
  const rewrite=(p,r)=>{if(r.headers.origin==='http://localhost:4173')p.setHeader('Origin',fixtures.origin);};
- vite=await createServer({plugins:[{name:'test-only-scene',transform(code,id){if(id.endsWith('/src/main.js'))return code+'\nwindow.__sceneFixture={scene,camera,renderer,view:(p,t)=>{setFree(false);setDesktopView(new THREE.Vector3(...p),new THREE.Vector3(...t),new THREE.Vector3(0,1,0),Math.PI*.9,true);}};';}}],server:{host:'127.0.0.1',port:4173,strictPort:true,proxy:{'/api':{target:fixtures.origin,ws:true,changeOrigin:true,configure(p){p.on('proxyReq',rewrite);p.on('proxyReqWs',rewrite);}}}}});await vite.listen();
+ vite=await createServer({configFile:false,plugins:[{name:'test-only-scene',transform(code,id){if(id.endsWith('/src/main.js'))return code+'\nwindow.__sceneFixture={scene,camera,renderer,view:(p,t)=>{setFree(false);setDesktopView(new THREE.Vector3(...p),new THREE.Vector3(...t),new THREE.Vector3(0,1,0),Math.PI*.9,true);}};';}}],server:{host:'127.0.0.1',port:4173,strictPort:true,proxy:{'/api':{target:fixtures.origin,ws:true,changeOrigin:true,configure(p){p.on('proxyReq',rewrite);p.on('proxyReqWs',rewrite);}}}}});await vite.listen();
  await browser('--executable-path','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','--args','--ignore-gpu-blocklist','open','http://localhost:4173');
  await until('window.__okazaki?.getState().school.configured');
  check('logout hidden before login',await evaluate("document.querySelector('#school-quick-logout').hidden"));

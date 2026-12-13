@@ -1,7 +1,7 @@
 // Independent integration gate: real local workerd, not the Node unit-test mocks.
 // Session fixtures are seeded into an ephemeral local D1 only. This deliberately
 // does NOT claim Google OAuth, Cloudflare production or physical Quest acceptance.
-// No Wrangler config, credentials, persistent database or external HTTP is used.
+// No deployment config, credentials, persistent database or external HTTP is used.
 // API references: https://developers.cloudflare.com/workers/testing/miniflare/
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -181,7 +181,7 @@ try {
   const compilation = await build({ absWorkingDir: root, entryPoints: ["worker/index.mjs"],
     bundle: true, write: false, platform: "browser", format: "esm", target: "es2022", logLevel: "silent" });
   const script = compilation.outputFiles[0].text;
-  // Wrangler currently installs Miniflare 5: its supported V4 converter adapts
+  // The project's pinned Miniflare 5 provides a V4 converter that adapts
   // the documented binding API to the new manifest/env configuration. Storage
   // has no resourcePersistencePath, so Miniflare owns and cleans temporary data.
   mf = new Miniflare(convertV4MiniflareOptions({ name: "school-runtime", host: "127.0.0.1", port: 0, modules: true, script,

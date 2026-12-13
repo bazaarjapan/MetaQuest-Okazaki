@@ -15,7 +15,7 @@
 | `DB` | 専用 D1 `okazaki-school-worlds`。ID `a6dae057-d386-42a8-b37e-1298ee4656e5`。ユーザー、ログインセッション、参加者、STL 情報、先生の保存スナップショットを格納 |
 | `STL_BUCKET` | private R2 `okazaki-school-assets`。STL 原本を格納。公開バケットや誰でも読める URL にしない |
 | `SCHOOL_ROOMS` | Durable Object `SchoolRoom`。教室ごとの接続、アバターの姿勢、編集順序、作業中のワールドを同期・永続化 |
-| `ASSETS` | 既存の `dist` 静的アセット。岡崎駅周辺 PLATEAU のモデルを配信し、配置判定でも同じ原本の SHA-256 を検証 |
+| `ASSETS` | `cf build` の静的ファイル（`.cloudflare/output/v1/workers/default/assets/`）。岡崎駅周辺のPLATEAUモデルを配信し、配置判定でも同じ原本のSHA-256を検証 |
 
 D1 と R2 の専用リソースは作成済みです。Worker への本番接続、最新 SQL 適用、本番での読み書き確認は、それぞれ別の検証が必要です。入口コードは `worker/index.mjs`、テーブル定義は `migrations/0001_school_worlds.sql` です。
 
@@ -34,24 +34,26 @@ D1 と R2 の専用リソースは作成済みです。Worker への本番接続
 
 先生は、サーバー側の `TEACHER_GOOGLE_SUBS` または `TEACHER_GOOGLE_EMAILS` の許可リストで指定します。変更されにくい Google `sub` による指定を推奨します。メール指定は署名検証後の Gmail／Google Workspace の権威あるメールに限り使用されます。生徒のブラウザから送られた `role` や `ownerId` で先生にはなれません。
 
-先生の個人情報はコード、PR、公開資料に書かず、Cloudflare secretへ登録します。`wrangler secret put`は即座に新バージョンを公開するため、レビュー前のコードから不用意に実行しません。本番公開では、gitignore対象のローカル秘密ファイルを用意し、レビュー・CI・merge後の正確なmainから `npm run deploy -- --secrets-file .cache/school-secrets.json` でコードと同時に登録できます。認証用の値をGitHub Secretsやログへコピーしません。[Cloudflare公式のsecret管理](https://developers.cloudflare.com/workers/configuration/secrets/)を参照してください。
+先生の個人情報はCloudflareのWorkerシークレットに登録し、コード、PR、公開資料には書きません。シークレット変更と本番公開の両方が依頼された場合は、[公開手順](../CONTRIBUTING.md#codexによる本番公開)で検証したビルドを使い、公開コマンドに `--secrets-file` を渡せます。例は `npm run deploy -- --secrets-file .cache/school-secrets.json` です。秘密ファイルはGit管理とビルド出力の外に置き、認証用の値をGitHub Secretsやログへコピーしません。[Cloudflare公式の公開手順](https://developers.cloudflare.com/cf/projects/)
 
 生徒の4桁パスワードを発行・照合する Worker には、暗号学的乱数32バイトをパディングなしのbase64urlにした43文字の秘密値を `STUDENT_PIN_PEPPER` として登録します。初回デプロイでコードと同時に設定し、次回以降も同じ値を使います。管理者は一括再発行に備えて、この値をアクセス制限付きの秘密保管場所に保存してください。キーを変更すると発行済みの4桁パスワードすべてに再発行が必要になります。一括切り替えと照合の手順は[生徒ログイン情報の一括再発行](STUDENT_LOGIN_ROTATION.md)を参照してください。
 
 ## 3. Worker 接続と SQL の適用
 
-本番接続時の Wrangler 設定で、`main` を `worker/index.mjs`、`APP_ORIGIN` を `https://metaquest001.gigach.net` とし、上表の `DB`／`STL_BUCKET`／`SCHOOL_ROOMS`／`ASSETS` を設定します。`SchoolRoom` は SQLite-backed Durable Object として作成します。設定ファイルを編集しただけで接続や公開が完了したとは扱いません。
+`cloudflare.config.ts` に `worker.entrypoint`（`worker/index.mjs`）、`APP_ORIGIN`（`https://metaquest001.gigach.net`）、上表の接続先と公開GoogleクライアントIDを設定します。`/api/*` はWorker優先で、存在しない静的ページは404です。`SchoolRoom` はSQLiteを使うDurable Objectとして `worker.exports` に宣言し、Workerとローカル試験で使う `env.SCHOOL_ROOMS` を維持します。旧形式のDO移行履歴は加えません。
 
-`wrangler.jsonc`には専用リソース、`/api/*`のWorker優先処理、SQLite `SchoolRoom`の`exports`宣言と実際の公開Google IDを設定しています。先生許可情報はソースへ含めません。必要な設定が欠ける場合、学校APIは`school_not_configured`として拒否し、匿名の街・VR閲覧は継続します。架空の本番ログインを入れません。`npm run check:worker`は`--dry-run`のバンドル確認だけで、公開・DO作成・本番D1変更をしません。DOの初回本番作成はレビュー済み公開で行い、作成後に過去の静的版へ単純に戻せるとは限らないので、同じクラス・bindingを保持した修正で回復する方針です。
+`npm run check:worker` は検証のみで、公開やリソース作成、D1の変更は行いません。教室の設定が不足すると学校APIは `school_not_configured` を返します。試験アカウントでの操作は[隔離したローカル試験](../README.md#17のローカル共同教室ブラウザー検証)を利用します。
 
-SQLite テーブルを適用する前に、対象 D1 の名前・ID と未適用 migration を確認します。設定が揃った後の確認・適用コマンドは次のとおりです。
+**D1は `--local` を省くとリモートが対象になります。** `cf` はデータベースIDを引数に取り、SQLファイルの場所は `--dir` で指定します。次はリポジトリのルートでローカルDBだけを初期化する手順です。
 
 ```powershell
-npx wrangler d1 migrations list okazaki-school-worlds --remote
-npx wrangler d1 migrations apply okazaki-school-worlds --remote
+$db = node --input-type=module -e "import c from './cloudflare.config.ts'; console.log(c.worker.env.DB.id)"
+npx cf d1 migrations list $db --dir ./migrations --local
+npx cf d1 migrations apply $db --dir ./migrations --local
+npx cf d1 migrations list $db --dir ./migrations --local
 ```
 
-`--remote` は本番データベースへの操作です。空でない既存データベースではバックアップと変更内容を確認してから適用し、適用済み migration の書換えやリソースの再作成で既存データを失わないようにします。[D1 migration 公式コマンド](https://developers.cloudflare.com/d1/wrangler-commands/#d1-migrations-apply) と [Durable Object の作成・移行](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/) を参照してください。DO の `exports` 方式と legacy `migrations` 方式を混在させません。
+本番D1の変更を依頼された場合のみ、`npx cf auth whoami` と `npx cf d1 get $db` でアカウントと対象を照合し、`npx cf d1 migrations list $db --dir ./migrations` で未適用分を確認します。バックアップと変更内容を確認してから `npx cf d1 migrations apply $db --dir ./migrations` を実行し、再度一覧を確認します。適用済みSQLの書き換えやリソースの再作成は避けます。[D1の公式移行手順](https://developers.cloudflare.com/d1/reference/migrations/)
 
 ## 4. API の流れ
 
@@ -70,8 +72,12 @@ npx wrangler d1 migrations apply okazaki-school-worlds --remote
 ## 5. 検証と完成の判断
 
 ```powershell
+npm ci
 npm test
 npm run test:school-runtime
+npm run check:assets
+npm run build
+npm run check:production
 npm run check:worker
 ```
 

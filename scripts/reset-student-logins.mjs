@@ -26,7 +26,8 @@ async function query(sql,mutation=false){
  const file=mutation ? join(folder,'operation-'+randomBytes(12).toString('hex')+'.sql') : null;
  if(file)await writeFile(file,sql,{flag:'wx',mode:0o600});
  try{
-  const args=[wrangler,'d1','execute',db,'--remote','--json',...(file?['--file',file,'--yes']:['--command',sql])];
+  // cf d1 query has no file import. Keep private batch data out of argv.
+  const args=[wrangler,'d1','execute',db,'--config',join(root,'scripts/wrangler.d1.jsonc'),'--remote','--json',...(file?['--file',file,'--yes']:['--command',sql])];
   const r=await exec(process.execPath,args,{cwd:root,windowsHide:true,maxBuffer:8*1024*1024,timeout:120000});
   const start=r.stdout.startsWith('[')?0:r.stdout.indexOf('\n[')+1;if(start===0&&!r.stdout.startsWith('['))throw Error('Missing D1 result');
   const result=JSON.parse(r.stdout.slice(start));if(!Array.isArray(result)||result.some(v=>!v.success))throw Error('D1 result failed');return result.flatMap(v=>v.results??[]);
