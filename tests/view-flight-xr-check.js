@@ -74,22 +74,50 @@
     device.controllers.right.connected=true; await wait(250);
     check(!state().free && idle(),"controller-reconnect-does-not-auto-restart-after-safety-stop");
     await button("right","b-button"); check(state().free,"B-manually-resumes-after-safety-stop");
+    const {left, right} = device.controllers;
+    for (const hand of ["left", "right"]) {
+      const pad = device.controllers[hand];
+      const held = hand === "left" ? right : left;
+      held.updateAxes("thumbstick",0,-.59);
+      await until(()=>!idle());
+      pad.connected=false; await until(()=>!state().free);
+      const stoppedAt = state().rig;
+      pad.connected=true; await until(()=>state().hud.hands[hand].connected); await wait(250);
+      check(!state().free && idle() && distance(stoppedAt,state().rig)<.01,
+        hand+"-reconnect-cannot-replay-held-input");
+      held.updateAxes("thumbstick",0,0); await wait(250);
+      check(!state().free && idle(),hand+"-centering-alone-stays-paused");
+      held.updateAxes("thumbstick",0,-.59);
+      await until(()=>state().free && distance(stoppedAt,state().rig)>.1);
+      check(!idle(),hand+"-fresh-stick-resumes-without-B");
+      held.updateAxes("thumbstick",0,0); await until(idle);
+    }
     device.updateVisibilityState("visible-blurred"); await until(()=>!state().free);
     device.updateVisibilityState("visible"); await wait(250);
     check(!state().free && idle(),"visibility-recovery-does-not-auto-restart");
+    right.updateAxes("thumbstick",0,-1); await wait(250);
+    check(!state().free && idle(),"new-stick-does-not-override-visibility-stop");
+    right.updateAxes("thumbstick",0,0);
     await button("left","x-button"); check(!state().vrPanel.visible,"X-still-hides-entire-menu");
     device.controllers.left.updateButtonValue("x-button",1); await until(()=>!state().xr);
     device.controllers.left.setButtonValueImmediate("x-button",0);
     check(!state().free && idle(),"hidden-menu-long-X-exits-to-stationary-2D");
     await until(()=>!document.querySelector("#enter-vr").disabled);
+    left.setButtonValueImmediate("squeeze",1);
     device.controllers.right.updateAxes("thumbstick",0,-1);
     document.querySelector("#enter-vr").click(); await until(()=>state().xr); await wait(400);
     const heldEntry=[...state().rig]; await wait(200);
     check(!state().free && idle() && distance(heldEntry,state().rig)<.01,
       "held-stick-on-entry-waits-without-drifting");
     device.controllers.right.updateAxes("thumbstick",0,0); await until(()=>state().free);
-    check(idle(),"releasing-entry-stick-arms-default-ON-without-motion");
+    check(idle() && state().hud.hands.left.buttons[1].pressed,"releasing-entry-stick-arms-ON-while-gripping");
+    right.updateAxes("thumbstick",0,-.59);
+    await until(()=>state().flight.horizontalSpeed>0);
+    check(state().hud.hands.left.buttons[1].pressed,"right-stick-works-while-holding-left-grip");
+    right.updateAxes("thumbstick",0,0); left.updateButtonValue("squeeze",0); await until(idle);
     await button("right","b-button"); await wait(250);
+    left.connected=false; await wait(250); left.connected=true; await wait(250);
+    right.updateAxes("thumbstick",0,-1); await wait(250);
     check(!state().free && idle(),"B-stop-is-not-overridden-by-entry-default");
     report={passed:true,environment:"Real browser + IWER Quest 3, NOT physical headset",results};
   } catch(error) { report={passed:false,error:error.message,results}; }
@@ -97,6 +125,7 @@
     device.updateVisibilityState("visible");
     for(const hand of ["left","right"]) { device.controllers[hand].connected=true; device.controllers[hand].updateAxes("thumbstick",0,0); }
     device.controllers.left.setButtonValueImmediate("x-button",0);
+    device.controllers.left.setButtonValueImmediate("squeeze",0);
   }
   window.__viewFlightXRReport=report; return JSON.stringify(report);
 })();

@@ -14,13 +14,48 @@ export function horizontalViewAxes(orientation, fallbackYaw = 0) {
   return { yaw, forward: [-Math.sin(yaw), 0, -Math.cos(yaw)], right: [Math.cos(yaw), 0, -Math.sin(yaw)] };
 }
 
-export function createXRFlightStart() { return { pending: false, seenPose: false, seenRight: false }; }
-export function armXRFlightStart(start) { start.pending = true; start.seenPose = start.seenRight = false; }
-export function cancelXRFlightStart(start) { start.pending = false; start.seenPose = start.seenRight = false; }
+export function createXRFlightStart() { return { pending: false, seenPose: false, seenRight: false, recovery: null }; }
+export function armXRFlightStart(start) { cancelXRFlightStart(start); start.pending = true; }
+export function cancelXRFlightStart(start) {
+  start.pending = start.seenPose = start.seenRight = false;
+  start.recovery = null;
+}
+
+// Only the trigger and the Quest face buttons operate the scene. Squeezing
+// the grip or clicking a thumbstick must not block a centered stick.
+export function xrActionPressed(gamepad) {
+  const buttons = gamepad?.buttons;
+  return Boolean(buttons?.[0]?.pressed || buttons?.[4]?.pressed || buttons?.[5]?.pressed);
+}
+
+function centered(gamepad) {
+  return stickAxes(gamepad).every(axis => axis === 0);
+}
 
 export function neutralXRGamepad(gamepad) {
-  return stickAxes(gamepad).every(axis => axis === 0) &&
-    !Array.from(gamepad.buttons ?? []).some(button => button?.pressed);
+  return !xrActionPressed(gamepad) && centered(gamepad);
+}
+
+export function xrSticksCentered(left, right) {
+  return centered(right.gamepad) && (!left || centered(left.gamepad));
+}
+
+// A controller interruption allows one new gesture. Require a neutral sample
+// from the current sources, even when a held left stick is still masked.
+export function pollXRStickRecovery(start, left, right, acquired) {
+  if (!start.recovery) return false;
+  if (!right || xrActionPressed(left?.gamepad) || xrActionPressed(right.gamepad)) {
+    start.recovery = "center";
+    return false;
+  }
+  if (acquired) start.recovery = "center";
+  if (xrSticksCentered(left, right)) {
+    start.recovery = "ready";
+    return false;
+  }
+  if (start.recovery !== "ready") return false;
+  start.recovery = null;
+  return true;
 }
 
 // One default per deliberate session entry. Never re-arm after a safety stop.
