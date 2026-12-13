@@ -90,6 +90,112 @@ test("a left source acquired while moving cannot replay a held Y or stick before
   assert.ok(f.rig.position.y>.05);
   assert.deepEqual(f.visits,["east"]);
 });
+test("grip and thumbstick clicks do not lock entry or the returning left stick", () => {
+  for (const index of [1, 3]) {
+    const f = fixture({leftVisible:false, rightVisible:false, free:false, pending:true});
+    const [left, right] = f.sources.map(source => source.gamepad);
+    left.buttons[index].pressed = right.buttons[index].pressed = true;
+    f.controllers[1].visible = true;
+    f.step();
+    assert.equal(f.state.free, true);
+    right.axes[3] = -1;
+    f.controllers[0].visible = true;
+    f.step();
+    left.axes[3] = -1;
+    f.step();
+    assert.ok(f.rig.position.z < -.2 && f.rig.position.y > .05);
+  }
+});
+test("tracking interruption needs centered sticks then a fresh command, in flight or on foot", () => {
+  for (const hand of [0, 1]) for (const mode of ["flight", "walk"]) {
+    const f = fixture();
+    f.scope.terrainOnlySample = () => 16;
+    f.rig.position.y = mode === "walk" ? 16 : 40;
+    if (mode === "walk") Object.assign(f.scope.xrGround, { mode, floor:16, waitingForNeutral:true });
+    const [left, right] = f.sources.map(source => source.gamepad);
+    right.axes[3] = -1;
+    f.controllers[hand].visible = false;
+    f.step();
+    assert.equal(f.state.free, false);
+    f.controllers[hand].visible = true;
+    left.axes[3] = -1;
+    f.step();
+    right.axes[3] = 0;
+    f.step();
+    assert.equal(f.state.free, false);
+    left.axes[3] = 0;
+    f.step(); f.step();
+    assert.equal(f.state.free, false, "centering does not restart movement");
+    assert.equal(f.rig.position.z, 0);
+    right.axes[3] = -1;
+    f.step(); f.step();
+    assert.equal(f.state.free, true);
+    assert.equal(f.scope.xrGround.mode, mode);
+    assert.ok(f.rig.position.z < -.04 && f.rig.position.z >= -.121, "no accumulated travel");
+  }
+});
+test("a newly tracked held left stick cannot trigger recovery after right-only centering", () => {
+  const f = fixture();
+  f.controllers[0].visible = false;
+  f.step(); f.step();
+  const left = f.sources[0].gamepad;
+  left.axes[3] = -1;
+  f.controllers[0].visible = true;
+  f.step(); f.step();
+  assert.equal(f.state.free, false);
+  left.axes[3] = 0;
+  f.step();
+  left.axes[3] = -1;
+  f.step(); f.step();
+  assert.ok(f.rig.position.y > .05);
+});
+test("recovery hints reflect the required input and a held trigger cannot arm the stick", () => {
+  const f = fixture();
+  const right = f.sources[1].gamepad;
+  f.controllers[1].visible = false;
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "右コントローラーを確認");
+  f.controllers[1].visible = true;
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "スティックで再開");
+  right.buttons[0].pressed = true;
+  right.axes[3] = -1;
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "ボタンを離す");
+  right.buttons[0].pressed = false;
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "スティックを離す");
+  assert.equal(f.state.free, false);
+  right.axes[3] = 0;
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "スティックで再開");
+  f.scope.setFree(false);
+  assert.equal(f.scope.xrMovementHint(), "Bで再開");
+});
+test("controller recovery never overrides a deliberate stop, visibility or head tracking loss", () => {
+  for (const cause of ["B", "hidden", "head", "invalid-pose", "stop"]) {
+    const f = fixture();
+    const right = f.sources[1].gamepad;
+    if (cause === "B") {
+      right.buttons[5].pressed = true; f.step();
+      right.buttons[5].pressed = false; f.step();
+    }
+    f.controllers[0].visible = false;
+    f.step(); f.step();
+    if (cause === "hidden") {
+      f.session.visibilityState = "visible-blurred"; f.step(); f.session.visibilityState = "visible";
+    }
+    if (cause === "head") f.step(null);
+    if (cause === "invalid-pose") f.step({...f.pose, position:{x:0,y:NaN,z:0}});
+    if (cause === "stop") f.scope.setFree(false);
+    f.controllers[0].visible = true;
+    f.step(); f.step();
+    right.axes[3] = -1;
+    f.step(); f.step();
+    assert.equal(f.state.free, false, cause);
+    assert.equal(f.rig.position.length(), 0, cause);
+  }
+});
 test("actual XR loop records horizontal gaze while paused before resuming with vertical gaze", () => {
   const f=fixture();f.state.free=false;
   const yaw=.7;

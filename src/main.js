@@ -37,7 +37,8 @@ import { createAdaptiveUi } from "./ui-layout.js";
 import { createTouchControls } from "./touch-controls.js";
 import { createVRFieldPanel, fieldRegionMapRect } from "./vr-field-panel.js";
 import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.js";
-import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart, pollXRFlightStart, neutralXRGamepad } from "./xr-navigation.js";
+import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart,
+  pollXRFlightStart, pollXRStickRecovery, neutralXRGamepad, xrActionPressed, xrSticksCentered } from "./xr-navigation.js";
 import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
 import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
@@ -1321,8 +1322,7 @@ renderer.xr.addEventListener("sessionstart", () => {
     if (lostLeft || lostRight) {
       if (lostLeft) xrTracking.left = null;
       if (lostRight) xrTracking.right = null;
-      xrTracking.leftNeutral = false;
-      setFree(false);
+      stopForControllerLoss();
     }
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0 });
     syncButtons(session);
@@ -1387,7 +1387,7 @@ vrFieldPanel = createVRFieldPanel(THREE, { camera, controllerHud, vrWorkshop,
     guideNear: activityAllowed && castleGuide.getState().nearby, guideOpen: vrGuideOpen,
     punchEnabled: activityAllowed,
     location: locationHud.getState().text,
-    groundMode: xrGround.mode, groundMessage: xrGround.message,
+    groundMode: xrGround.mode, groundMessage: xrMovementHint() || xrGround.message,
     horizontalSpeed: flight.horizontalSpeed, verticalSpeed: flight.verticalSpeed }),
   drawMap: (context, rect) => {
     if (regionManifest) drawRegionMap(context, rect, regionManifest, userPosition(), stationPosition);
@@ -1480,6 +1480,23 @@ function syncButtons(session) {
     }
   }
 }
+function stopForControllerLoss() {
+  const canResume = state.free || xrFlightStart.pending || xrFlightStart.recovery;
+  xrTracking.leftNeutral = false;
+  setFree(false);
+  if (canResume) xrFlightStart.recovery = "center";
+}
+function xrMovementHint() {
+  if (!xrTracking.right) return "右コントローラーを確認";
+  if (xrFlightStart.recovery === "ready") return "スティックで再開";
+  if (xrFlightStart.pending || xrFlightStart.recovery) {
+    return xrActionPressed(xrTracking.right.gamepad) || xrActionPressed(xrTracking.left?.gamepad)
+      ? "ボタンを離す" : "スティックを離す";
+  }
+  if (!state.free) return vrWorkshop?.getState().picking ? "配置中" : "Bで再開";
+  if (xrGround.waitingForNeutral) return "着地 · スティックを離す";
+  return "";
+}
 function justPressed(source, index) {
   const key = source.handedness + ":" + index,
     value = !!source.gamepad?.buttons[index]?.pressed,
@@ -1509,7 +1526,7 @@ function xrMove(dt, now, viewerTransform) {
   simulationSeconds += dt;
   if (xrGround.message && now >= xrGround.messageUntil) xrGround.message = "";
   if (session.visibilityState !== "visible") {
-    if (state.free || xrFlightStart.pending) setFree(false);
+    if (state.free || xrFlightStart.pending || xrFlightStart.recovery) setFree(false);
     xrTracking.leftNeutral = false;
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0, hovered: false });
     syncButtons(session);
@@ -1524,8 +1541,8 @@ function xrMove(dt, now, viewerTransform) {
   if (action.toggleGuide) vrFieldPanel.toggleExpanded();
   if (action.exit) { returnTo2D(); return; }
   if (!activityAllowed) return; // Always retain the emergency X-hold exit.
-  // Preserve a stop on loss of tracked input. With only a tracked right
-  // controller, B can still explicitly resume forward and sideways movement.
+  // Tracking loss stops both hands. The tracked right controller can still
+  // explicitly resume movement with B or a new stick gesture.
   const tracked = controllers.map(controller => trackedControllerSource(controller, session))
     .filter(source => source?.gamepad);
   const left = tracked.find(source => source.handedness === "left") ?? null;
@@ -1533,22 +1550,25 @@ function xrMove(dt, now, viewerTransform) {
   const trackingLost = (xrTracking.left && xrTracking.left !== left) ||
     (xrTracking.right && xrTracking.right !== right);
   const rightAcquired = right && right !== xrTracking.right;
-  if (left !== xrTracking.left) xrTracking.leftNeutral = false;
+  const leftChanged = left !== xrTracking.left;
+  if (leftChanged) xrTracking.leftNeutral = false;
   xrTracking.left = left; xrTracking.right = right;
-  let axes = viewerTransform ? updateXRHeading(viewerTransform) : null;
+  const localHead = viewerTransform?.position;
+  const poseReady = Boolean(localHead && [localHead.x, localHead.y, localHead.z].every(Number.isFinite));
+  let axes = poseReady ? updateXRHeading(viewerTransform) : null;
   if (trackingLost) {
-    xrTracking.leftNeutral = false;
-    setFree(false);
+    if (poseReady) stopForControllerLoss();
+    else setFree(false);
     syncButtons(session);
     return;
   }
   if (pollXRFlightStart(xrFlightStart, { allowed: activityAllowed, ready: state.ready,
-    visible: session.visibilityState === "visible", poseReady: Boolean(viewerTransform), left, right })) {
+    visible: session.visibilityState === "visible", poseReady, left, right })) {
     setFree(true, { preserveView: true });
   }
-  if (!viewerTransform || !right) {
+  if (!poseReady || !right) {
     xrTracking.leftNeutral = false;
-    if (state.free) setFree(false);
+    if (state.free || (!poseReady && xrFlightStart.recovery)) setFree(false);
     syncButtons(session);
     resetFlight(flight); return;
   }
@@ -1561,25 +1581,24 @@ function xrMove(dt, now, viewerTransform) {
     const ids = Object.keys(viewpoints);
     goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
   }
-  const localHead = viewerTransform.position;
-  if (!localHead || ![localHead.x, localHead.y, localHead.z].every(Number.isFinite)) {
-    if (state.free) setFree(false);
-    return;
+  if (pollXRStickRecovery(xrFlightStart, left, right, leftChanged || rightAcquired)) {
+    setFree(true, { preserveView: true });
   }
-  const viewer = rig.localToWorld(new THREE.Vector3(localHead.x, localHead.y, localHead.z));
-  if (!state.free || !wasFree) {
-    resetFlight(flight);
-    return;
-  }
-  const leftStick = xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0];
-  const rightStick = stickAxes(right.gamepad);
   if (xrGround.waitingForNeutral) {
-    if (leftStick.every(axis => axis === 0) && rightStick.every(axis => axis === 0)) {
+    if ((!left || xrTracking.leftNeutral) && xrSticksCentered(left, right)) {
       xrGround.waitingForNeutral = false;
+      xrGround.message = "";
     }
     resetFlight(flight);
     return;
   }
+  if (!state.free || !wasFree) {
+    resetFlight(flight);
+    return;
+  }
+  const viewer = rig.localToWorld(new THREE.Vector3(localHead.x, localHead.y, localHead.z));
+  const leftStick = xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0];
+  const rightStick = stickAxes(right.gamepad);
   if (!(dt > 0)) { resetFlight(flight); return; }
   const movement = updateFlight(flight, {
     left: leftStick, right: rightStick,
@@ -1887,7 +1906,7 @@ renderer.setAnimationLoop((time, frame) => {
   vrFieldPanel.update({ xr: state.xr, interactive: panelInteractive, hovered: panelHover, hoveredHands, time });
   xrStickGuide.update({
     visible: panelInteractive && Boolean(viewerPose) && !panel.visible,
-    free: state.free,
+    free: state.free, movementHint: xrMovementHint(),
     groundMode: xrGround.mode, groundMessage: xrGround.message,
     left: xrTracking.leftNeutral ? xrTracking.left?.gamepad : null,
     right: xrTracking.right?.gamepad,

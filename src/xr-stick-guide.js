@@ -98,7 +98,7 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
   let input = { left: sample(null), right: sample(null) };
   let free = false, redraws = 0, previousKey = "", lastDraw = -Infinity;
 
-  function update({ visible, free: enabled, left, right, groundMode, groundMessage = "" } = {}, time = performance.now()) {
+  function update({ visible, free: enabled, left, right, groundMode, groundMessage = "", movementHint = "" } = {}, time = performance.now()) {
     if (!visible) {
       if (mesh.visible) {
         mesh.visible = false;
@@ -114,7 +114,7 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
     input = { left: sample(left), right: sample(right) };
     const walking = groundMode === "walk";
     const rightHint = input.right.connected ?
-      (free ? groundMessage || (walking ? "地上を歩行中" : "") : "Bで再開") : "右コントローラーを確認";
+      movementHint || (free ? groundMessage || (walking ? "地上を歩行中" : "") : "Bで再開") : "右コントローラーを確認";
     const key = [free, walking, rightHint, ...[input.left, input.right].flatMap(({ connected, axes }) =>
       [connected, ...axes.map(axis => Math.round(axis * 20))])].join(":");
     if (!opening && (key === previousKey || time - lastDraw < refreshInterval)) return;

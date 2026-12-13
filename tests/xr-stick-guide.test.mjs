@@ -79,4 +79,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.ok(labels.includes("地上を歩行中"));
   guide.update({ visible: true, free: true, groundMessage: "地面を確認できません", right: pad(0, 0) }, 500);
   assert.ok(labels.includes("地面を確認できません"));
+  guide.update({ visible: true, free: false, movementHint: "スティックで再開", right: pad(0,0) }, 600);
+  assert.ok(labels.includes("スティックで再開"));
+  assert.ok(!labels.includes("Bで再開"));
 });
