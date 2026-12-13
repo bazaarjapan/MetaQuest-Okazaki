@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, sep, extname } from "node:path";
-const root = resolve("dist");
+import { assetRoot as root } from "./lib/cloudflare-output.mjs";
 const port=Number(process.argv.find(arg=>arg.startsWith('--port='))?.slice(7)??4174);
 if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid local test port');
 const failurePath=process.argv.includes('--field-atlas')?'/field/station.webp':'/city/manifest.json';

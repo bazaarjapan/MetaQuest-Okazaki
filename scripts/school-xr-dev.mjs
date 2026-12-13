@@ -9,7 +9,7 @@ const rewriteLocalOrigin = (proxyRequest, request) => {
   // the real Worker as usual; only this precise local view is bridged.
   if (request.headers.origin === origin) proxyRequest.setHeader("Origin", target);
 };
-const server = await createServer({ root: fileURLToPath(new URL("../", import.meta.url)),
+const server = await createServer({ configFile: false, root: fileURLToPath(new URL("../", import.meta.url)),
   server: { host: "127.0.0.1", port: 4173, strictPort: true,
     proxy: { "/api": { target, ws: true, changeOrigin: true, configure(proxy) {
       proxy.on("proxyReq", rewriteLocalOrigin); proxy.on("proxyReqWs", rewriteLocalOrigin);

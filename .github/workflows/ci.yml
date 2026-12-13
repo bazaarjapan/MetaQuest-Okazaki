@@ -12,6 +12,8 @@ permissions:
 jobs:
   verify:
     name: Verify
+    env:
+      CF_SEND_TELEMETRY: 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -35,18 +37,18 @@ jobs:
         run: npm run test:school-runtime
       - name: Verify model and image assets
         run: npm run check:assets
-      - name: Build production app
+      - name: Build the Worker and static assets with cf
         run: npm run build
       - name: Reject XR emulation code in production
         run: npm run check:production
-      - name: Validate Worker bundle without publication
+      - name: Validate the prebuilt Worker without publication
         run: npm run check:worker
       - name: Save verified production build for Codex
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: production-dist-${{ github.sha }}
-          path: dist/
+          name: production-cf-${{ github.sha }}
+          path: .cloudflare/output/v1/
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7

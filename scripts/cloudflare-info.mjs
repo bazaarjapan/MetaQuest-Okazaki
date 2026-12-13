@@ -1,57 +1,50 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-const config = await readFile(
-  join(process.env.APPDATA, "xdg.config/.wrangler/config/default.toml"),
-  "utf8",
-);
-const token = config.match(/oauth_token\s*=\s*"([^"]+)"/)?.[1];
-if (!token) throw new Error("Wrangler OAuth not available");
-async function get(path) {
-  const r = await fetch("https://api.cloudflare.com/client/v4" + path, {
-    headers: { Authorization: `Bearer ${token}` },
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import config from '../cloudflare.config.ts';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const cf = fileURLToPath(new URL('bin/cf', import.meta.resolve('cf/package.json')));
+const run = promisify(execFile);
+
+async function list(...args) {
+  // Launch the pinned CLI directly, including on Windows. cf manages its own login.
+  const { stdout } = await run(process.execPath, [cf, ...args], {
+    cwd: root, windowsHide: true, timeout: 60000, maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: config.accountId, CI: 'true' },
   });
-  const j = await r.json();
-  if (!j.success)
-    throw new Error(
-      "Cloudflare " +
-        r.status +
-        " " +
-        JSON.stringify(
-          j.errors?.map((e) => ({ code: e.code, message: e.message })),
-        ),
-    );
-  return j.result;
+  const items = JSON.parse(stdout);
+  if (!Array.isArray(items)) throw Error('Unexpected cf list output');
+  return items;
 }
-const zones = await get("/zones?name=gigach.net");
-console.log(
-  "ZONE",
-  JSON.stringify(
-    zones.map((z) => ({
-      id: z.id,
-      name: z.name,
-      status: z.status,
-      account: z.account.id,
-    })),
-  ),
-);
-const account = "91bd93d7263b9929ef1c4db622a75979";
-const scripts = await get(`/accounts/${account}/workers/scripts`);
-console.log(
-  "MATCHING_WORKERS",
-  JSON.stringify(
-    scripts
-      .filter((s) => /okazaki|metaquest/i.test(s.id))
-      .map((s) => ({ id: s.id })),
-  ),
-);
-const domains = await get(`/accounts/${account}/workers/domains`);
-console.log(
-  "MATCHING_DOMAINS",
-  JSON.stringify(
-    domains.filter((d) => d.hostname === "metaquest001.gigach.net"),
-  ),
-);
-console.log(
-  "WORKERS_SUBDOMAIN",
-  JSON.stringify(await get(`/accounts/${account}/workers/subdomain`)),
-);
+
+export async function cloudflareInfo(read = list) {
+  const zones = await read('zones', 'list', '--name', 'gigach.net', '--account-id', config.accountId);
+  const workers = [];
+  const perPage = 20;
+  for (let page = 1; ; page++) {
+    const rows = await read('workers', 'list', '--page', String(page), '--per-page', String(perPage));
+    workers.push(...rows);
+    if (rows.length < perPage) break;
+  }
+  const matches = workers.filter(w => /okazaki|metaquest/i.test(w.name));
+  const target = matches.find(w => w.name === config.worker.name);
+  return {
+    ZONE: zones.map(z => ({ id: z.id, name: z.name, status: z.status, account: z.account.id })),
+    MATCHING_WORKERS: matches.map(w => ({ id: w.id, name: w.name })),
+    MATCHING_DOMAINS: workers.flatMap(w => (w.references?.domains ?? [])
+      .filter(d => config.worker.domains.includes(d.hostname))
+      .map(d => ({ hostname: d.hostname, id: d.id, service: w.name }))),
+    WORKERS_SUBDOMAIN: target?.subdomain?.url ?? null,
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const info = await cloudflareInfo();
+    for (const [name, value] of Object.entries(info)) console.log(name, JSON.stringify(value));
+  } catch {
+    console.error('Cloudflare lookup failed. Check cf auth whoami and permissions for zones and Workers.');
+    process.exitCode = 1;
+  }
+}

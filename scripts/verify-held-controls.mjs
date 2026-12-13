@@ -93,7 +93,7 @@ try {
   const rewriteOrigin=(proxyRequest,request)=>{
     if(request.headers.origin==="http://localhost:4173") proxyRequest.setHeader("Origin",fixtures.origin);
   };
-  xrServer=await createServer({server:{host:"127.0.0.1",port:4173,strictPort:true,proxy:{
+  xrServer=await createServer({configFile:false,server:{host:"127.0.0.1",port:4173,strictPort:true,proxy:{
     "/api":{target:fixtures.origin,ws:true,changeOrigin:true,configure(proxy){
       proxy.on("proxyReq",rewriteOrigin);proxy.on("proxyReqWs",rewriteOrigin);
     }}

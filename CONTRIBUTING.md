@@ -37,17 +37,23 @@ Botの未接続・権限不足などでレビューを実行できない場合�
 
 ## ローカル検証
 
-Node.js 22を使用します。依存関係は`package-lock.json`に合わせてインストールします。
+Node.js 22.23.0以上の22系を使用します。`npm ci` でロックファイルに従ってCloudflare CLI（`cf`）とViteプラグインを導入します。
 
 ```powershell
 npm ci
 npm test
+npm run test:school-runtime
 npm run check:assets
 npm run build
 npm run check:production
+npm run check:worker
 ```
 
-UIや操作を変えた場合は、PC・スマートフォン表示と必要なXRエミュレーター確認を追加します。ブラウザー検証の実行例と各テストの対象は[README](README.md#検証)を参照してください。本番の`dist`にはIWERや`testxr`用の開発コードを入れません。
+Cloudflareの開発・運用はプロジェクト内の `cf` を優先します。`npm run dev` は `cf dev` でWorkerとWeb画面を起動します。接続先と配信ルールは `cloudflare.config.ts`、Vite連携は `vite.config.mts` にあります。D1は[学校サーバーの設定](docs/school-backend-setup.md)に沿って、ローカル作業では常に `--local` を付けます。
+
+コマンドを調べるときは、固有名詞やアカウント情報を入れずに `npx cf cli search "list D1 databases"` などで候補を見つけ、`npx cf schema d1 list` や `npx cf d1 list --help` で引数を確認できます。[エージェント向け公式手順](https://developers.cloudflare.com/cf/agents/)
+
+UIや操作を変えた場合は、PC・スマートフォン表示と必要なXRエミュレーター確認を追加します。ブラウザー検証の実行例と各テストの対象は[README](README.md#検証)を参照してください。本番の静的ファイルとWorkerにはIWERや`testxr`用の開発コードを入れません。
 
 PC・エミュレーターの合格は、実機Questの性能・装着快適性や学校ネットワークでの動作の保証ではありません。結果は[VALIDATION.md](VALIDATION.md)に記録し、コミット、ビルド、公開ID、実機確認を区別します。
 
@@ -63,7 +69,7 @@ PC・エミュレーターの合格は、実機Questの性能・装着快適性�
 | `main`へのpush | 実行 | しない |
 | `workflow_dispatch` | 選択したブランチで実行 | しない |
 
-`Verify`はNode.js 22で`npm ci`、`npm test`、`npm run check:assets`、`npm run build`、`npm run check:production`を実行します。`main`ではビルドした`dist`を検証済みアーティファクトとして保存し、Codexが確認・利用できます。取得する場合は、成功したActions実行とマージ済みコミットSHAが一致することを確認してください。
+`Verify` は上記のローカル検証と同じ順序で実行します。`cf build` が生成する `.cloudflare/output/v1/` を型・配信設定・開発コードの混入と `cf deploy --prebuilt --dry-run --no-provision` で検証します。`main` ではこのディレクトリの中身だけを `production-cf-<SHA>` として保存します。利用時は成功したActions実行とマージ済みコミットSHAの一致を確認し、同じ階層に展開してください。ローカルDBなどがある `.cloudflare/state/` は対象外です。
 
 CIの合格は公開の合格ではありません。新しいコミットをpush・mergeしても、Codexが公開するまで公開サイトは前の版のままです。
 
@@ -75,21 +81,25 @@ CIの合格は公開の合格ではありません。新しいコミットをpus
 2. マージ済み`main`とリモート`main`のコミットが一致し、作業ツリーがcleanであることを確認します。未コミットの変更を勝手に消したり、別ブランチを本番へ公開したりしません。
 3. マージ後の最終`main`の`CI` → `Verify`が成功していることを確認します。PRの古いHEADの成功で代用しません。
 4. 同じ`main`でNode.js 22を使い、ローカルのテスト・アセット検証・本番ビルド・開発コード混入チェックを実施します。
-5. 公開先が意図したWorker・ドメインであることを確認し、検証済みのローカル`dist`を`npm run deploy`で配信します。同時に別の公開を実行しません。
-6. `scripts/verify-deployed.mjs`で公開ファイルのSHA-256を配信した`dist`と全件照合し、CSP・WebXRの権限ヘッダー・存在しないURLの404も確認します。必要な公開ページの操作確認を追加します。
+5. 手元で `npx cf auth whoami` と `npm run cf:info` を使い、アカウントと公開先Worker・ドメインを照合します。検証済みの出力を `npm run deploy`（`cf deploy --prebuilt --no-provision`）で配信します。同時に別の公開を実行しません。
+6. `scripts/verify-deployed.mjs` で公開ファイルのSHA-256をビルド出力内の `workers/default/assets/` と全件照合し、CSP・WebXRの権限ヘッダー・存在しないURLの404も確認します。必要な公開ページの操作確認を追加します。
 7. コミットSHA、PR、Actions実行、Cloudflareの公開ID、公開検証結果、残る実機ゲートをIssue・PRへ記録し、確認できた範囲で公開完了を報告します。
 
 ```powershell
 npm ci
 npm test
+npm run test:school-runtime
 npm run check:assets
 npm run build
 npm run check:production
+npm run check:worker
+npx cf auth whoami
+npm run cf:info
 npm run deploy
 node scripts/verify-deployed.mjs https://metaquest001.gigach.net
 ```
 
-Cloudflare認証は公開を担当するCodexの実行環境で管理します。GitHub Actions用のCloudflare Secret登録は不要です。OAuth・refresh token、API Token、Cookieなどの認証値をリポジトリ、Issue、PRコメント、ログ、スクリーンショットへ貼り付けないでください。認証できない場合は状況を報告し、許可されていない認証情報の流用や権限拡大は行いません。
+初回のリモート操作にはこのPCで `npx cf auth login` を使います。[cfの認証](https://developers.cloudflare.com/cf/wrangler/)はWranglerと別管理です。GitHub Actionsへの認証情報の登録は不要です。OAuth・refresh token、API Token、Cookieなどをリポジトリ、Issue、PRコメント、ログ、スクリーンショットへ貼り付けないでください。認証できない場合は状況を報告し、許可されていない認証情報の流用や権限拡大は行いません。
 
 ### マージ・公開前の確認
 
@@ -101,6 +111,6 @@ Cloudflare認証は公開を担当するCodexの実行環境で管理します�
 
 ## 登録しないもの
 
-`.gitignore`の除外を維持し、`node_modules/`、`dist/`、`.cache/`、`.wrangler/`、`test-results/`、`.env`などを登録しません。秘密キー、元資料ZIP、個人情報、巨大な検証動画も含めません。公開に必要な変換済み`public/city`・`public/region`のデータは管理対象ですが、モデルを更新する場合はサイズと出典・加工記録も確認してください。
+`.gitignore`の除外を維持し、`node_modules/`、`dist/`、`.cache/`、`.cloudflare/`、`.wrangler/`、`test-results/`、`.env`などを登録しません。秘密キー、元資料ZIP、個人情報、巨大な検証動画も含めません。公開に必要な変換済み`public/city`・`public/region`のデータは管理対象ですが、モデルを更新する場合はサイズと出典・加工記録も確認してください。
 
 エージェントで作業するときは[AGENTS.md](AGENTS.md)も読んで、同じIssue・PR・レビュー・CIの手順を守ってください。

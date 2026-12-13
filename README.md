@@ -84,12 +84,17 @@ git clone https://github.com/bazaarjapan/MetaQuest-Okazaki.git
 cd MetaQuest-Okazaki
 npm ci
 npm test
+npm run test:school-runtime
 npm run check:assets
 npm run build
+npm run check:production
+npm run check:worker
 npm run dev
 ```
 
-開発サーバーは`http://127.0.0.1:4173/`です。PCでの通常の3D表示を確認できます。Questでの没入型VRにはHTTPSとWebXR対応ブラウザーが必要です。Cloudflareへ公開する場合は、自分のアカウント・ドメインに合わせて`wrangler.jsonc`を設定し、認証してから実行してください。元データからの再生成スクリプトには、リポジトリに含まれない元のPLATEAUデータなどを別途用意する必要があります。
+Node.js 22.23.0以上の22系を使います。Cloudflareの操作には、`npm ci` で導入されるプロジェクト内のCloudflare CLI（`cf`）を優先します。`npm run dev` は `cf dev` でWorkerとViteを一緒に起動します。PCでは `http://127.0.0.1:4173/` を開きます。Questでの没入型VRにはHTTPSとWebXR対応ブラウザーが必要です。元データからの再生成には別途PLATEAUの元資料などが必要です。
+
+`npm run build` は `cf build` でWorkerと静的ファイルを `.cloudflare/output/v1/` にまとめます。`check:production` で配信設定と開発コードの混入を確認し、`check:worker` で型検査と `cf deploy --prebuilt --dry-run --no-provision` を実行します。ここまではCloudflareにログインせずに検証でき、公開もリソース作成も行いません。
 
 開発は **Issue → 短命ブランチ → PR → `@codex review` → CI → squash merge** の順で進めます。Botが利用できない場合は、理由とローカル独立レビューの結果をPRへ記録します。[CONTRIBUTING.md](CONTRIBUTING.md)に検証・レビュー・認証設定の手順、[AGENTS.md](AGENTS.md)にエージェントの作業規約をまとめています。
 
@@ -220,16 +225,11 @@ node scripts/build-region-terrain.mjs
 
 Webと街の変換済みモデルはCloudflare Workers Static AssetsでHTTPS配信します。1.7の認証・共同教室APIはWorker、永続情報は専用D1、アップロードしたSTLは専用の非公開R2、共同状態・WebSocketはSQLite Durable Objectsを使います。Google OAuthの公開WebクライアントIDと先生の許可リストが必要です。クライアントシークレットをフロントエンドへ入れる方式ではありません。
 
-```powershell
-npm run build
-npm run deploy
-```
-
-`wrangler.jsonc`は公開識別情報・経路・専用リソースbindingを管理し、認証情報や先生のメール許可リストは含めません。Secretsや元CityGML、APK、テスト用認証fixtureは公開用distに入りません。初回サーバー設定・マイグレーション・公開ゲートは[school-backend-setup.md](docs/school-backend-setup.md)を参照してください。既存の別アプリのDB・バケット・Google同意アプリ名を変更しないでください。
+`cloudflare.config.ts` で公開識別情報、経路、専用リソースの接続先を管理します。認証情報や先生のメール許可リストは含めません。公開用の静的ファイルは `.cloudflare/output/v1/workers/default/assets/` にあります。初回の設定とD1の変更手順は[学校サーバーの設定](docs/school-backend-setup.md)を参照してください。既存の別アプリのDB・バケット・Google同意アプリ名を変更しないでください。
 
 ### GitHubのCIとCodexによる公開
 
-`CI`ワークフローは、全ブランチ宛てのPR、`main`へのpush、手動実行（`workflow_dispatch`）で起動します。`Verify`でNode.js 22を使って`npm ci`・テスト・アセット検証・本番ビルド・`check:production`を実行します。GitHub Actionsは検証だけを担当し、`main`へのpushでも本番へ自動公開しません。`main`の検証済みビルドアーティファクトは保存し、Codexも確認・利用できます。
+`CI` ワークフローは全ブランチ宛てのPR、`main` へのpush、手動実行で起動します。`Verify` は上記の `npm ci` から `npm run check:worker` までを実行し、`main` では検証済みのビルド一式を保存します。GitHub Actionsからの公開はありません。
 
 公開が依頼範囲に含まれる場合だけ、CodexがPRのsquash merge後にマージ済み`main`・リモート一致・cleanな作業ツリー・最終CI・レビュー対応を確認します。その同じコミットをローカルで再検証・ビルドし、`npm run deploy`でCloudflareへ公開します。配信後は全公開ファイルのSHA-256、セキュリティヘッダー、404と必要な操作を確認します。公開前にサイトが新しい版へ更新されたと扱わず、CI合格と公開成功を分けます。
 
@@ -243,7 +243,7 @@ GitHubへのCloudflare Secrets登録は不要です。認証情報はCodexの公
 
 ### 1.7のローカル共同教室ブラウザー検証
 
-通常の`npm run dev`は街の開発画面で、クラウド共同教室の代わりにはなりません。実際のWorkerコード・dist・一時SQLite D1/R2/DOを使うローカル試験は、ビルド後に次を実行します。
+`npm run dev` のローカル環境には試験アカウントを自動登録しません。ビルド済みのWorkerと静的ファイルを一時的なD1・R2・Durable Objectsと組み合わせて共同教室を試すには、次の手順を使います。
 
 ```powershell
 npm run build
