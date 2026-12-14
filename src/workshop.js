@@ -1,4 +1,5 @@
-import { parseSTL, normalizeSTLPositions, STL_LIMITS } from "./stl-model.js";
+import { parseSTL, parseSTLForImport, normalizeSTLPositions, STL_LIMITS } from "./stl-model.js";
+import { reduceSTL } from "./stl-reduction.js";
 import { createFinishGallery, createSTLDesignPicker } from "./stl-finish-gallery.js";
 import { createSTLEditorPreview } from "./stl-editor-preview.js";
 import { createSTLThumbnailRenderer } from "./stl-thumbnail.js";
@@ -495,10 +496,21 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
         if (!/\.stl$/i.test(file.name)) throw new Error("STLファイルを選んでください.");
         if (file.size === 0) throw new Error("ファイルが空です。書き出したファイルを確認してください。");
         if (file.size > STL_LIMITS.maxBytes) throw new Error("STL size limit");
-        const buffer = await file.arrayBuffer(); if (!accepts(token)) return false;
-        parseSTL(buffer);
-        setMessage(`「${file.name}」をクラウドへ保存しています…`);
-        const asset = await schoolClient.uploadAsset({ buffer, name: file.name, upAxis, units });
+        let buffer = await file.arrayBuffer(); if (!accepts(token)) return false;
+        let name = file.name;
+        const source = parseSTLForImport(buffer);
+        if (source.triangles > STL_LIMITS.maxTriangles) {
+          const count = source.triangles.toLocaleString("ja-JP");
+          if (!window.confirm(`「${name}」は三角形が${count}枚あり、上限の20,000枚を超えています。\n細部の形が変わることがあります。元ファイルを変更せず、軽量版だけを教室に保存しますか？`)) {
+            throw new Error("軽量版の作成を取り消しました。このファイルは保存していません。");
+          }
+          setMessage("端末で三角形を減らしています…");
+          buffer = await reduceSTL(source, () => accepts(token));
+          if (!buffer || !accepts(token)) return false;
+          name = Array.from(name.slice(0, -4)).slice(0, 36).join("") + "-軽量.stl";
+        }
+        setMessage(`「${name}」をクラウドへ保存しています…`);
+        const asset = await schoolClient.uploadAsset({ buffer, name, upAxis, units });
         if (!accepts(token)) return false;
         if (!validAsset(asset) || asset.ownerId !== access().userId) throw new Error("asset_metadata_invalid");
         onSaved?.(asset.id);

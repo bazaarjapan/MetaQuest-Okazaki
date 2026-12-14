@@ -251,6 +251,36 @@ test("multi-file imports report only saved IDs and keep the first draft when a s
   assert.deepEqual(f.workshop.getState().ownAssets.map(asset=>asset.id),saved);
 });
 
+test("a dense second file requires consent and cancellation keeps the first draft", async t => {
+  const f = await fixture(t), saved = [];
+  const source = "solid a\n" + "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n".repeat(20001) + "endsolid a";
+  const file = { name: "細かい模型.stl", size: source.length, arrayBuffer: async () => new TextEncoder().encode(source).buffer };
+  assert.equal(await f.workshop.importFiles([f.file()]), true);
+  const first = f.workshop.getState().current.assetId;
+  let question;
+  window.confirm = text => { question = text; return false; };
+  assert.equal(await f.workshop.importFiles([file], {onSaved: id => saved.push(id)}), false);
+  assert.match(question, /20,001.*20,000/);
+  assert.match(f.workshop.getState().message, /取り消し/);
+  assert.equal(f.workshop.getState().current.assetId, first);
+  assert.equal(f.calls.uploads, 1);
+  assert.deepEqual(saved, []);
+  window.confirm = () => true;
+  let sent;
+  f.client.uploadAsset = async data => {
+    sent = data;
+    const sha256 = Buffer.from(await crypto.subtle.digest("SHA-256", data.buffer)).toString("hex");
+    const asset = {...f.metadata(), name:data.name, bytes:data.buffer.byteLength, sha256};
+    f.state().assets.push(asset); f.client.emit("assets");
+    return asset;
+  };
+  assert.equal(await f.workshop.importFiles([file], {onSaved: id => saved.push(id)}), true);
+  assert.equal(sent.name, "細かい模型-軽量.stl");
+  assert.equal(sent.buffer.byteLength, 84 + 50);
+  assert.deepEqual(saved, [f.workshop.getState().current.assetId]);
+  assert.equal(f.state().assets[0].id, first);
+});
+
 test("STL is uploaded first; draft commits only after server acknowledgement", async (t) => {
   const f = await fixture(t);
   assert.equal(await f.workshop.importFiles([f.file()]), true);
