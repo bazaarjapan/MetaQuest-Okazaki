@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "../src/vr-view.js";
+import { captureView, captureXRView, alignRigToView, alignSharedXRView, resolveXRExitView, resolveXREntryView } from "../src/vr-view.js";
 
 test("first drone XR entry resumes the joined school view; unrelated guest entry remains default", () => {
   const creative = {position:[1,2,3]}, desktop = {position:[10,20,30]};
@@ -102,6 +102,43 @@ test("captured arrays are independent snapshots rather than live mutable camera 
   captureView(camera);
   assert.deepEqual(view, snapshot);
   assert.notEqual(view.position, camera.position);
+});
+
+test("gradual physical steps and turns take control while a peer sends a fresh view every 125 ms", () => {
+  for (const motion of ["step", "turn"]) {
+    const rig = new THREE.Group();
+    const localPose = delta => transform(new THREE.Vector3(motion === "step" ? delta : 0, 1.65, 0),
+      orientation(0, motion === "turn" ? delta : 0, 0));
+    const start = localPose(0);
+    let baseline = null;
+    for (let packet = 0; packet < 7; packet++) {
+      const view = { fromAccountPeer:true, position:[20 + packet, 40, 10], quaternion:orientation(0, .4, 0).toArray() };
+      const head = packet === 0 ? start : localPose(packet * (motion === "step" ? .009 : .014));
+      const before = captureXRView(rig, head);
+      baseline = alignSharedXRView(rig, view, baseline, head);
+      if (packet < 6) {
+        assert.equal(baseline, start);
+      } else {
+        assert.equal(baseline, null, "cumulative movement crosses the threshold");
+        assert.deepEqual(captureXRView(rig, head), before, "the next peer packet cannot snap the head back");
+        if (motion === "step") assert.ok(Math.hypot(before.position[0] - 25, before.position[2] - 10) > .05);
+        else close(new THREE.Euler().setFromQuaternion(new THREE.Quaternion().fromArray(before.quaternion), "YXZ").y, .484);
+      }
+    }
+  }
+});
+
+test("an authoritative checkpoint aligns the moving head and resets its physical reference", () => {
+  const rig = new THREE.Group();
+  const old = transform(new THREE.Vector3(0, 1.65, 0), orientation(0, 0, 0));
+  const head = transform(new THREE.Vector3(.7, 1.8, .1), orientation(0, .3, 0));
+  const view = { position:[90,60,30], quaternion:orientation(0, 1, 0).toArray() };
+  const baseline = alignSharedXRView(rig, view, old, head);
+  assert.equal(baseline, head);
+  closeVector(new THREE.Vector3().fromArray(captureXRView(rig, head).position), new THREE.Vector3(...view.position));
+  const jitter = transform(new THREE.Vector3(.704, 1.8, .1), orientation(0, .305, 0));
+  assert.equal(alignSharedXRView(rig, null, baseline, jitter), head);
+  assert.equal(alignSharedXRView(rig, null, baseline, old), null, "head movement also takes control between peer packets");
 });
 
 test("alignRigToView places the current physical head at saved world position and yaw", () => {

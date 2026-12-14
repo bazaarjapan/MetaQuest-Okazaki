@@ -40,7 +40,7 @@ import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.j
 import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart,
   pollXRFlightStart, pollXRStickRecovery, pollXRPlaneStart, neutralXRGamepad, xrActionPressed, xrSticksCentered } from "./xr-navigation.js";
 import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
-import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
+import { captureView, captureXRView, alignRigToView, alignSharedXRView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
 import { createWorkshop } from "./workshop.js";
 import { blocksWorldKeyboard, createCreativeControls, constrainCreativeFeet, readControlMode, controlPreferenceKey, initialPCMovement, sampleGroundFootprint, isQuestBrowser } from "./creative-controls.js";
@@ -521,7 +521,6 @@ schoolClient.subscribePunch(({ actorId, targetId }) => {
 });
 let lastSchoolSnapshot = 0, restoredWorld = null;
 let followingAccountPose = false, followingXRHead = null;
-const followingHeadOrientation = new THREE.Quaternion(), currentHeadOrientation = new THREE.Quaternion();
 function takeMovementControl() {
   followingAccountPose = false;
   followingXRHead = null;
@@ -531,7 +530,7 @@ function followAccountPose(member) {
       !member.position.every(Number.isFinite) || !Number.isFinite(member.yaw)) return;
   followingAccountPose = true;
   if (state.xr || xrEntering) {
-    pendingXRView = { position: [...member.position], quaternion: new THREE.Quaternion()
+    pendingXRView = { fromAccountPeer: true, position: [...member.position], quaternion: new THREE.Quaternion()
       .setFromEuler(new THREE.Euler(0, member.yaw, 0, "YXZ")).toArray() };
     return;
   }
@@ -1384,6 +1383,7 @@ $("#enter-vr").onclick = async () => {
     syncChatAvailability();
     $("#control-mode").disabled = true;
     setFree(false);
+    followingXRHead = null;
     pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume,
       restoredWorld || viewpoints[state.current]?.region,
       () => creative.captureForXR(), () => captureView(camera));
@@ -1897,22 +1897,21 @@ renderer.setAnimationLoop((time, frame) => {
     if (state.xr) {
       creative.step(0, { xr: true, enabled: false });
       viewerPose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
-      if (pendingXRView) {
-        if (viewerPose) {
+      if (viewerPose) {
+        if (followingAccountPose) {
+          followingXRHead = alignSharedXRView(rig, pendingXRView, followingXRHead, viewerPose.transform);
+          if (!followingXRHead) {
+            pendingXRView = null;
+            takeMovementControl();
+          }
+        } else if (pendingXRView) {
           alignRigToView(rig, pendingXRView, viewerPose.transform);
-          if (followingAccountPose) followingXRHead = viewerPose.transform;
+        }
+        if (pendingXRView) {
           Object.assign(xrGround, createXRGroundState());
           pendingXRView = null;
           xrMoveYaw = rig.rotation.y;
         }
-      }
-      if (followingAccountPose && followingXRHead && viewerPose) {
-        // A deliberate room-scale step or turn takes control. Ignore stationary tracking jitter.
-        const head = viewerPose.transform, previous = followingXRHead;
-        const distance = Math.hypot(head.position.x - previous.position.x,
-          head.position.y - previous.position.y, head.position.z - previous.position.z);
-        const turn = currentHeadOrientation.copy(head.orientation).angleTo(followingHeadOrientation.copy(previous.orientation));
-        if (distance > .05 || turn > .08) takeMovementControl();
       }
       xrMove(dt, time, viewerPose?.transform);
     }
