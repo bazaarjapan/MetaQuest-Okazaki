@@ -22,6 +22,8 @@ function explainError(error) {
   if (/own_object_limit/.test(message)) return "同時に置ける自分の作品は10点までです。先に回収してください。";
   if (/overlap/.test(message)) return "設置済みのSTL作品に重なっています。別の場所を選んでください。";
   if (/asset_limit|quota/.test(message)) return "自分のSTLはワールドごとに10個・合計25MiBまでです。";
+  if (/invalid_filename/.test(message)) return "ファイル名を短くして、拡張子を .stl にしてください。";
+  if (/request_timeout|asset_upload_timeout|school_unavailable/.test(message)) return "通信が中断されました。保存済みのSTLを確認し、追加されていない場合はもう一度選んでください。";
   if (/world_triangle_limit/.test(message)) return "ワールド全体の作品は20万三角形までです。";
   if (/world_object_limit/.test(message)) return "ワールドの作品数が上限に達しています。";
   if (/disconnected|connection/.test(message)) return "共同ワールドに接続してから操作してください。";
@@ -31,11 +33,11 @@ function explainError(error) {
   if (/terrain|terrain contact/.test(message)) return "作品の下全体の実地形を確認できません。近づいて地面の読み込みを待つか、別の場所を選んでください。";
   if (/dimensions/.test(message)) return "作品の大きさは各方向100mまでです。縮尺を小さくしてください。";
   if (/complex/.test(message)) return "形状が複雑すぎて安全に配置を確認できません。簡略化したSTLを使ってください。";
-  if (/triangles/.test(message)) return "STLは1〜2万三角形までです。形状を簡略化してください。";
+  if (/triangles|stl_triangle_limit/.test(message)) return "STLの三角形は1～20,000枚にしてください。多すぎる場合は形状を簡略化してください。";
   if (/6 MiB|size limit/.test(message)) return "STLは6MiBまでです。ファイルを小さくしてください。";
   if (/degenerate/.test(message)) return "STLに面積のない三角形があります。CADで形状を修復してください。";
   if (/hash|metadata/.test(message)) return "保存されたSTLの整合性を確認できません。再読込してください。";
-  if (/STL|surface|coordinate/.test(message)) return "STLの形式や座標が不正です。CADから書き出し直してください。";
+  if (/STL|surface|coordinate|invalid_stl/.test(message)) return "STLの形式や座標が不正です。CADから書き出し直してください。";
   return message || "処理できませんでした。接続を確認して再試行してください。";
 }
 function validAsset(asset) {
@@ -482,7 +484,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     setMessage(draft.valid ? (draft.baseId ? "変更をプレビュー中です。" : "配置できる場所です。") : `配置できません：${draft.placementHint}`, { coveredByHint: true });
     renderList(); return result;
   }
-  async function importFiles(files) {
+  async function importFiles(files, { onSaved } = {}) {
     if (!requireAccess() || busy()) return false;
     const token = currentToken(), marker = {}; operation = marker; renderList(); let imported = 0;
     const upAxis = q("stl-up").value, units = q("stl-units").value;
@@ -491,6 +493,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
         if (!accepts(token)) return false;
         if (ownAssets().length >= MAX_ASSETS) throw new Error("asset_limit");
         if (!/\.stl$/i.test(file.name)) throw new Error("STLファイルを選んでください.");
+        if (file.size === 0) throw new Error("ファイルが空です。書き出したファイルを確認してください。");
         if (file.size > STL_LIMITS.maxBytes) throw new Error("STL size limit");
         const buffer = await file.arrayBuffer(); if (!accepts(token)) return false;
         parseSTL(buffer);
@@ -498,6 +501,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
         const asset = await schoolClient.uploadAsset({ buffer, name: file.name, upAxis, units });
         if (!accepts(token)) return false;
         if (!validAsset(asset) || asset.ownerId !== access().userId) throw new Error("asset_metadata_invalid");
+        onSaved?.(asset.id);
         clearDraft();
         const model = await decodeAsset(asset, buffer, token); if (!accepts(token) || !model) return false;
         createDraft(asset, model); imported++;

@@ -237,6 +237,20 @@ test("actual workshop API prevents guest imports and programmatic edit calls", a
   assert.equal(f.calls.uploads + f.calls.edits + f.calls.downloads, 0);
   assert.equal(f.workshop.getState().count, 0); assert.ok(f.calls.login > 0);
 });
+test("multi-file imports report only saved IDs and keep the first draft when a second file fails", async t => {
+  const f = await fixture(t), saved = [];
+  const options = {onSaved: id => saved.push(id)};
+  const result = await f.workshop.importFiles([f.file(), {name:"empty.stl",size:0}], options);
+  assert.equal(result,false);
+  assert.equal(saved.length,1);
+  const state = f.workshop.getState();
+  assert.equal(state.current.assetId,saved[0]);
+  assert.match(state.message,/1個.*空です/);
+  assert.equal(await f.workshop.importFiles([f.file()],options),true);
+  assert.equal(saved.length,2);
+  assert.deepEqual(f.workshop.getState().ownAssets.map(asset=>asset.id),saved);
+});
+
 test("STL is uploaded first; draft commits only after server acknowledgement", async (t) => {
   const f = await fixture(t);
   assert.equal(await f.workshop.importFiles([f.file()]), true);
