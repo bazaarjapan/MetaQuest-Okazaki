@@ -216,12 +216,13 @@ test("a delayed selection never resumes input after the user leaves the window",
 test("app hotbar activation preserves ongoing movement and never resumes mobile or XR input",async()=>{
   const main=await readFile(new URL("../src/main.js",import.meta.url),"utf8");
   const callback=main.match(/onActivate: \(\) => \{([\s\S]*?)\r?\n  \},\r?\n  isLooking:/)?.[1];
+  const activation=main.match(/function activateCreativeInput\(\) \{[\s\S]*?^\}/m)[0];
   assert.ok(callback,"actual app activation callback");
   let resumes=0,steps=0,mobile=false,suspendedXR=false;
-  const context={activityAllowed:true,state:{ready:true,free:true,xr:false},questBrowser:false,xrEntering:false,
-    adaptiveUi:{getState:()=>({mobile,open:false})},creative:{getState:()=>({mode:"creative",suspendedXR}),step:()=>steps++},
+  const context={activityAllowed:true,state:{ready:true,free:true,xr:false},questBrowser:false,xrEntering:false,followingAccountPose:true,
+    adaptiveUi:{getState:()=>({mobile,open:false})},creative:{getState:()=>({mode:"creative",suspendedXR}),step:(_,options)=>{assert.equal(options.following,true);steps++;}},
     document:{hidden:false,querySelector:()=>null},workshop:{isPicking:()=>false},setFree:()=>resumes++};
-  const activate=vm.runInNewContext(`()=>{${callback}}`,context);
+  const activate=vm.runInNewContext(activation + `()=>{${callback}}`,context);
   activate();assert.equal(resumes,0);assert.equal(steps,1);
   context.state.free=false;activate();assert.equal(resumes,1);assert.equal(steps,2);
   mobile=true;activate();mobile=false;suspendedXR=true;activate();
