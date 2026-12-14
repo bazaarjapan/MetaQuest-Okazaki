@@ -7,7 +7,9 @@ function createGrid({ min, max }, steps) {
   const longest = Math.max(...span);
   const scale = span.map(size => size ? Math.max(4 / size, steps / longest) : 0);
   const stride = Math.max(4, steps) + 1, vertices = new Map(), faces = new Set();
-  const points = new Float32Array(9 * STL_LIMITS.maxTriangles);
+  // One scratch face lets us reject a duplicate or a collapsed triangle
+  // before deciding whether the grid actually needs to become coarser.
+  const points = new Float32Array(9 * (STL_LIMITS.maxTriangles + 1));
   let count = 0;
   function key(p, i) {
     const x = Math.floor((p[i] - min[0]) * scale[0]);
@@ -21,9 +23,12 @@ function createGrid({ min, max }, steps) {
     for (let k = 0; k < 3; k++) points[at+k] = id === undefined ? p[i+k] : points[id+k];
   }
   function add(p, i) {
-    if (count === STL_LIMITS.maxTriangles) return false;
     // A large text file can contain few faces. In that case preserve them all.
-    if (!steps) { points.set(p.subarray(i, i + 9), count++ * 9); return true; }
+    if (!steps) {
+      if (count === STL_LIMITS.maxTriangles) throw cannotReduce();
+      points.set(p.subarray(i, i + 9), count++ * 9);
+      return true;
+    }
     const a = key(p, i), b = key(p, i + 3), c = key(p, i + 6);
     if (a === b || b === c || c === a) return true;
     const low = Math.min(a,b,c), high = Math.max(a,b,c);
@@ -32,6 +37,7 @@ function createGrid({ min, max }, steps) {
     copy(p, i, a); copy(p, i+3, b); copy(p, i+6, c);
     const j = count * 9;
     if (!normal(points, j)) return true;
+    if (count === STL_LIMITS.maxTriangles) return false;
     faces.add(face);
     vertices.set(a,j); vertices.set(b,j+3); vertices.set(c,j+6);
     count++;

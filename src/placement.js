@@ -7,6 +7,13 @@ const MAX_QUERY_CELLS = 20000;
 const MAX_CHECKS = 1000000;
 const MAX_PIECES = 4096;
 
+// X/Z locate the footprint on the map. Y is recomputed from the terrain
+// and may be well above it if the model's local origin is at the top.
+export function validPlacementOrigin(position) {
+  return Array.isArray(position) && position.length === 3 && position.every((v, axis) =>
+    Number.isFinite(v) && (axis === 1 ? Number.isFinite(Math.fround(v)) : Math.abs(v) <= 25000));
+}
+
 function vector(value, name) {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) throw new Error(`Invalid ${name}`);
   return value;
@@ -210,7 +217,7 @@ export function placementFootprint(candidate) {
   const p=candidate?.positions;
   if(!(p instanceof Float32Array) || !p.length || p.length%9 || p.length>180000 || !p.every(Number.isFinite)) throw Error("Invalid object triangles");
   const rotation=vector(candidate.rotation,"rotation"),scale=vector(candidate.scale,"scale"),position=vector(candidate.position,"position");
-  if(scale.some(v=>v<1e-6||!Number.isFinite(Math.fround(v)))||position.some(v=>Math.abs(v)>1e7)||rotation.some(v=>Math.abs(v)>Math.PI*100)) throw Error("Invalid object transform");
+  if(scale.some(v=>v<1e-6||!Number.isFinite(Math.fround(v)))||!validPlacementOrigin(position)||rotation.some(v=>Math.abs(v)>Math.PI*100)) throw Error("Invalid object transform");
   const {min,max}=transformedPositions(p,rotation,scale,position).bounds;
   return [min[0],min[2],max[0],max[2]];
 }
@@ -248,7 +255,7 @@ export function validatePlacement(candidate, { terrain, obstacles = [], bounds, 
     }
     const position = vector(candidate.position, "position"), rotation = vector(candidate.rotation, "rotation"), scale = vector(candidate.scale, "scale");
     if (scale.some((value) => value < 1e-6 || !Number.isFinite(Math.fround(value)))) throw new Error("Scale must be at least 0.000001 and renderable");
-    if (position.some((value) => Math.abs(value) > 1e7) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
+    if (!validPlacementOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new Error("Valid placement region bounds are required");
     const transformed = transformedPositions(source, rotation, scale, position), worldBounds = transformed.bounds;
     const box = [worldBounds.min[0], worldBounds.min[2], worldBounds.max[0], worldBounds.max[2]];
@@ -297,8 +304,9 @@ export function validatePlacement(candidate, { terrain, obstacles = [], bounds, 
         }
       }
     }
-    if (!Number.isFinite(snappedY)) throw new Error("Cannot determine a valid terrain contact");
+    if (!Number.isFinite(Math.fround(snappedY))) throw new Error("Cannot determine a valid terrain contact");
     worldBounds.min[1] += snappedY; worldBounds.max[1] += snappedY;
+    if (![worldBounds.min[1],worldBounds.max[1]].every(v => Number.isFinite(Math.fround(v)))) throw new Error("Invalid transformed coordinate");
     return { valid: true, position: [position[0], snappedY, position[2]], bounds: worldBounds, error: null };
   } catch (error) {
     return { valid: false, position: null, bounds: null, error: error instanceof Error ? error.message : "Invalid placement" };

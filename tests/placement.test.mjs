@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { createSurfaceIndex, validatePlacement } from "../src/placement.js";
+import { createSurfaceIndex, validatePlacement, placementFootprint } from "../src/placement.js";
+import { safeWorkshopTransform } from "../src/workshop-access.js";
+import { validateTransform } from "../worker/school-room.mjs";
 
 function plane(minX = -20, minZ = -20, maxX = 20, maxZ = 20, elevation = () => 3) {
   const a = [minX, elevation(minX, minZ), minZ], b = [maxX, elevation(maxX, minZ), minZ], c = [maxX, elevation(maxX, maxZ), maxZ], d = [minX, elevation(minX, maxZ), maxZ];
@@ -20,6 +22,21 @@ const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 test("placement snaps to trusted ground instead of accepting submitted Y", () => {
   const result = validatePlacement(candidate(), context()); assert.equal(result.valid, true);
   assert.deepEqual(result.position, [0, 3, 0]); assert.deepEqual(result.bounds, { min: [-1, 3, -1], max: [1, 5, 1] });
+});
+test("a tall inverted work can be saved and redisplayed at its computed height", () => {
+  const item = candidate({rotation:[Math.PI,0,0],scale:[1,15000,1]});
+  const result = validatePlacement(item, context());
+  assert.equal(result.valid,true);
+  near(result.position[1],30003);
+  item.position = result.position;
+  assert.equal(safeWorkshopTransform(item),true);
+  assert.deepEqual(validateTransform(item).position,item.position);
+  assert.equal(validatePlacement(item,context()).valid,true);
+  assert.doesNotThrow(()=>placementFootprint(item));
+  for(const position of [[0,1e308,0],[0,Infinity,0],[26000,3,0]]) {
+    assert.equal(safeWorkshopTransform({...item,position}),false);
+    assert.throws(()=>validateTransform({...item,position}));
+  }
 });
 test("sloped terrain ground contact follows actual bottom footprint", () => {
   const sloped = createSurfaceIndex(plane(-20, -20, 20, 20, (x, z) => 3 + x * .2 + z * .3));

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseSTL, STL_LIMITS } from "../src/stl-model.js";
+import { reduceSTL, streamingReducer } from "../src/stl-reduction.js";
 import { convertLargeSTL } from "../src/stl-large-file.js";
 import { nearbyCreations } from "../src/workshop-access.js";
 
@@ -51,6 +52,18 @@ test("large ASCII preserves small models with CRLF and tokens split across reads
   const result = parseSTL(await convertLargeSTL(bounded(text), () => true));
   assert.deepEqual([...result.positions], [0,0,0,1,0,0,0,1,0]);
   await assert.rejects(convertLargeSTL(bounded(text+"\nextra"), () => true), /trailing/);
+});
+
+test("a trailing duplicate after exactly 20,000 distinct faces does not coarsen either reducer", async () => {
+  const {positions, bounds} = parseSTL(denseSTL(100));
+  const all = new Float32Array(positions.length + 9);
+  all.set(positions); all.set(positions.subarray(0,9), positions.length);
+  const local = await reduceSTL({positions:all,bounds}, () => true);
+  const streaming = streamingReducer(bounds, 20001);
+  streaming.append(positions);
+  streaming.append(positions.subarray(0,9));
+  assert.equal(parseSTL(local).triangles, 20000);
+  assert.equal(parseSTL(streaming.finish()).triangles, 20000);
 });
 
 test("changing classrooms during streaming stops conversion", async () => {

@@ -1,3 +1,5 @@
+import { validPlacementOrigin } from "./placement.js";
+
 // Convenience guards only: the Worker rechecks signed sessions and ownership.
 export function workshopAccess(state) {
   const userId = typeof state?.user?.id === "string" ? state.user.id : null;
@@ -25,7 +27,7 @@ export function createWorkshopScope() {
 }
 export function safeWorkshopTransform({ position, rotation, scale } = {}) {
   const vector = (value, check) => Array.isArray(value) && value.length === 3 && value.every(check);
-  return vector(position, (v) => Number.isFinite(v) && Math.abs(v) <= 25000) &&
+  return validPlacementOrigin(position) &&
     vector(rotation, (v) => Number.isFinite(v) && Math.abs(v) <= Math.PI * 100) &&
     vector(scale, (v) => Number.isFinite(v) && v >= 1e-6 && Number.isFinite(Math.fround(v)));
 }
