@@ -503,13 +503,20 @@ try {
     assert.equal(resumed.initial.participants.filter(p => p.id === firstDevice.id).length, 1);
     assert.equal(resumed.initial.participants.length, 34);
     let poseVersion = resumed.initial.poseVersion;
+    // The first device already sent a pose before the second sign-in. A fast
+    // local runtime can finish that sign-in within the Worker's 100 ms limit.
+    await delay(125);
     for (const [index, x] of [[0, 22], [1, 11]]) {
       const sender = devices[index], sibling = devices[1 - index].probe;
-      const marks = [observer, sibling].map(probe => probe.messages.length);
+      const recipients = [sender.probe, observer, sibling];
+      const marks = recipients.map(probe => probe.messages.length);
       sender.probe.send({ type: "pose", position: [x,44,66], yaw: x / 10, seq: 1, restoreCommit: null, poseVersion });
-      const [pose] = await Promise.all([observer, sibling].map((probe, i) =>
-        probe.wait(packet => packet.type === "pose" && packet.participant.id === firstDevice.id &&
-          packet.participant.position[0] === x && packet.participant.yaw === x / 10, "shared position and yaw", marks[i])));
+      const expected = packet => packet.type === "pose" && packet.participant.id === firstDevice.id &&
+        packet.participant.position[0] === x && packet.participant.yaw === x / 10;
+      const pose = await sender.probe.wait(packet => expected(packet) || packet.type === "error" || packet.correction,
+        `pose response from device ${index + 1}`, marks[0]);
+      assert.ok(expected(pose), `Device ${index + 1} pose rejected (${pose.error ?? "correction"})`);
+      await Promise.all(recipients.slice(1).map((probe, i) => probe.wait(expected, "shared position and yaw", marks[i + 1])));
       assert.equal(pose.sourceConnectionId, sender.initial.selfConnectionId);
       assert.ok(pose.poseVersion > poseVersion);
       poseVersion = pose.poseVersion;

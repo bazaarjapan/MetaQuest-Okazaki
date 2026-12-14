@@ -76,7 +76,7 @@ async function verifySecondDevice(accountSession, person, observer) {
     check("second student device can edit the same works", (await state(guest)).workshop.objects.every(o => o.editable));
   }
   await click(guest, "#school-close");
-  for (const [sender, receiver, view] of [[accountSession, guest, "east"], [guest, accountSession, "west"]]) {
+  for (const [sender, receiver, view] of [[accountSession, guest, "west"], [guest, accountSession, "east"]]) {
     const start = (await state(sender)).school.participants.find(p => p.id === person.id).poseVersion;
     await click(sender, (await state(sender)).ui.mobile ? "[data-mobile-panel=observe]" : "#simple-menu");
     await click(sender, `[data-view=${view}]`);

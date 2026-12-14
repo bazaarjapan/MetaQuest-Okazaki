@@ -180,7 +180,6 @@ renderer.xr.setFoveation(quality.foveation);
 viewport.prepend(renderer.domElement);
 renderer.domElement.setAttribute("aria-label", "岡崎駅周辺の3D街並み");
 controls = new OrbitControls(camera, renderer.domElement);
-controls.addEventListener("start", takeMovementControl);
 controls.enabled = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
@@ -303,7 +302,7 @@ const hotbar = createHotbar({ workshop, preferenceStorage, getUser: () => school
         creative?.getState().mode !== "creative" || state.xr || xrEntering || creative.getState().suspendedXR ||
         document.hidden || workshop.isPicking() || adaptiveUi.getState().open || document.querySelector("dialog[open]")) return;
     if (!state.free) setFree(true);
-    creative.step(0, {enabled:true, blocked:false, xr:false});
+    activateCreativeInput();
   },
   isLooking: () => creative?.getState().mouseIntent === "look",
   isCreative: () => creative?.getState().mode === "creative" });
@@ -316,6 +315,13 @@ scene.add(ownAvatar.group);
 const heldSTL = createHeldSTL({ avatar: ownAvatar, camera });
 renderer.domElement.tabIndex = 0;
 let creative = null;
+function activateCreativeInput() {
+  creative.step(0, { enabled: state.free, blocked: false, xr: false, following: followingAccountPose });
+}
+renderer.domElement.addEventListener("wheel", event => {
+  if (followingAccountPose && controls.enabled && controls.enableZoom && event.deltaY &&
+      creative?.getState().mode === "drone") takeMovementControl();
+}, { passive: true });
 renderer.domElement.addEventListener("pointermove", event => {
   if (followingAccountPose && controls.enabled && creative?.getState().mode === "drone" &&
       event.buttons && (event.movementX || event.movementY)) takeMovementControl();
@@ -325,7 +331,7 @@ renderer.domElement.addEventListener("pointerdown", () => {
   if (creative?.getState().mode === "creative" && !state.xr && !document.querySelector("dialog[open]")) {
     adaptiveUi.close(); renderer.domElement.focus();
     if (schoolClient.getState().singleClassroom) {
-      setFree(true); creative.step(0, { enabled: true, blocked: false, xr: false });
+      setFree(true); activateCreativeInput();
     }
   }
 });
@@ -367,7 +373,7 @@ creative = createCreativeControls(THREE, { camera, rig, domElement: renderer.dom
   onPointerActivate: () => {
     if (!activityAllowed || state.xr || xrEntering || workshop.isPicking() || adaptiveUi.getState().open || document.querySelector("dialog[open]")) return;
     renderer.domElement.focus(); if (!state.free) setFree(true);
-    creative.step(0, {enabled:true,blocked:false,xr:false});
+    activateCreativeInput();
   },
   constrainPosition: (feet) => constrainCreativeFeet(feet, constrainPosition) });
 $("#control-mode").onchange = (event) => {
@@ -1170,7 +1176,6 @@ function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), max
   rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
   camera.up.copy(up); camera.position.copy(position);
   controls = new OrbitControls(camera, renderer.domElement);
-  controls.addEventListener("start", takeMovementControl);
   controls.enableDamping = true; controls.dampingFactor = 0.08;
   controls.minDistance = firstPerson ? .1 : 12; controls.maxDistance = 1100;
   controls.maxPolarAngle = maxPolarAngle;
@@ -1307,7 +1312,7 @@ window.addEventListener("keydown", event => {
   if (document.activeElement !== renderer.domElement) renderer.domElement.focus({ preventScroll: true });
   if (!state.free) setFree(true, { preserveView: true });
   if (creative.getState().mode === "creative") {
-    creative.step(0, { enabled: state.free, blocked: false, xr: false });
+    activateCreativeInput();
   }
 }, { capture: true });
 window.addEventListener("keydown", (e) => {

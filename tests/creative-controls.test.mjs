@@ -64,6 +64,8 @@ test("a shared pose moves the third-person player without changing view or pushi
   const view = f.control.getState().viewMode;
   f.control.followAccountPose({ position:[85,20,-32], yaw:1.2, animation:"walk" });
   f.control.step(.1, { enabled:true, grounding:true, following:true });
+  // Pointer activation enables input immediately before the next frame, even below local terrain.
+  f.control.step(0, { enabled:true, blocked:false, xr:false, following:true });
   let moved = f.control.getState();
   assert.deepEqual(moved.eye, [85,20,-32]);
   assert.equal(moved.yaw, 1.2);
