@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import * as THREE from "three";
+import { createHotbarSlots } from "../src/hotbar-slots.js";
 const source=(await readFile(new URL("../src/hotbar.js",import.meta.url),"utf8")).replace(/^import .*;\r?\n/gm,"").replace(/^export /gm,"");
 const api=vm.runInNewContext(source+"\n({hotbarSlot,placementScaleFactor})");
 test("number row 1 through 0 maps exactly to ten distinct slots",()=>{
@@ -56,7 +57,7 @@ function harness() {
         .sort((a, b) => a.distance - b.distance);
     }
   }
-  const context=vm.createContext({THREE:{...THREE,Raycaster},document,window,setTimeout,clearTimeout,performance:{now:()=>now}});
+  const context=vm.createContext({THREE:{...THREE,Raycaster},createHotbarSlots,document,window,setTimeout,clearTimeout,performance:{now:()=>now}});
   const factory=vm.runInContext(source+"\ncreateHotbar",context);
   const hotbar=factory({workshop,getUser(){return null;},camera:new THREE.PerspectiveCamera(),canvas,
     scene:new THREE.Scene(),getEnvironment:()=>({terrainMeshes:ground}),getObstacles:()=>obstacles,isXR:()=>xr,isXRPending:()=>xrPending,isLooking:()=>looking,menu:{getState:()=>({open:menuOpen})},onActivate:()=>activations++,
@@ -67,6 +68,77 @@ function harness() {
     setBusy:value=>{busy=value;},get activations(){return activations;},
     setXR:value=>{xr=value;},setTime:value=>{now=value;},get calls(){return calls;},get removals(){return removals;}};
 }
+test("numbered slots survive library order changes, skip occupied slots and stay scoped to the owner and room", () => {
+  const prefs = new Map();
+  const storage = {getItem: key => prefs.get(key), setItem: (key, value) => prefs.set(key, value)};
+  const state = {userId:"student", worldId:"room", canEdit:true, ownAssets:[]};
+  const layout = createHotbarSlots(storage);
+  const ids = boxes => boxes.map(asset => asset?.id ?? "-").join("");
+  for (const [id, start] of [["a",1],["b",3],["c",1],["d",9],["e",9]]) {
+    state.ownAssets.push({id, name:"same.stl"});
+    layout.assign(state,id,start);
+  }
+  assert.equal(ids(layout.read(state)), "eacb-----d");
+  assert.equal(ids(createHotbarSlots(storage).read({...state,ownAssets:[...state.ownAssets].reverse()})), "eacb-----d");
+  assert.equal(ids(layout.read({...state, userId:"other"})), "abcde-----");
+  assert.equal(ids(layout.read({...state, worldId:"other"})), "abcde-----");
+  assert.equal(ids(layout.read({...state, canEdit:false})), "----------");
+  assert.equal(ids(layout.read(state)), "eacb-----d");
+});
+
+test("missing, corrupt or disabled browser storage cannot hide a cloud STL", () => {
+  const state = {userId:"student", worldId:"room", canEdit:true, ownAssets:[{id:"a"},{id:"b"}]};
+  const blocked = () => { throw Error("storage disabled"); };
+  for (const getItem of [blocked, () => "bad", () => '["a","a","old",null,null,null,null,null,null,null]']) {
+    const layout = createHotbarSlots({getItem,setItem:blocked});
+    assert.deepEqual(layout.read(state).filter(Boolean), state.ownAssets);
+    layout.assign(state, "b", 8);
+    assert.equal(layout.read(state)[8].id,"b");
+  }
+});
+
+test("picker targets slot 2, preserves a held item on cancel and shows a failed retry above the preview", async () => {
+  const h = harness(), [root,hint] = h.canvas.parentElement.children;
+  const [file,first,second,third] = root.children;
+  let current = null;
+  const ownAssets = [];
+  const pick = () => { file.files = [{name:"a.stl"}]; return file.onchange(); };
+  file.click = () => {};
+  h.workshop.getState = () => ({userId:"student", worldId:"world", canEdit:true, current,
+    ownAssets, objects:[], message:"STLの形式が不正です"});
+  h.workshop.getHeldDraft = () => current;
+  h.workshop.importFiles = async (_, {onSaved}) => {
+    ownAssets.push({id:"a",name:"a.stl"}); onSaved("a");
+    current={id:"item",assetId:"a",committed:false};return true;
+  };
+  h.hotbar.update(0);
+  h.window.events.keydown({code:"Digit2",preventDefault(){}});
+  await pick();
+  assert.equal(h.hotbar.getState().active, 1);
+  assert.equal(first.children[1].textContent, "+ STL");
+  assert.equal(second.children[1].textContent, "a");
+  third.onclick(); file.oncancel();
+  assert.equal(h.hotbar.getState().active, 1);
+  h.workshop.importFiles = async () => false;
+  third.onclick();await pick();h.hotbar.update(200);
+  assert.match(hint.textContent,/3番.*形式/);
+  assert.equal(h.hotbar.getState().active, 1);
+  assert.equal(file.value, "");
+  assert.equal(third.children[1].textContent, "+ STL");
+  h.setTime(13000);h.hotbar.update(13000);
+  assert.doesNotMatch(hint.textContent,/3番/);
+});
+
+test("switching users with the file chooser open cannot upload to the new account", async () => {
+  const h=harness(), [root]=h.canvas.parentElement.children, [file,,second]=root.children;
+  const state=h.workshop.getState();
+  h.workshop.getState=()=>state;
+  file.click=()=>{}; h.hotbar.update(0); second.onclick();
+  state.userId="other"; h.hotbar.update(100);
+  file.files=[{name:"mine.stl"}]; await file.onchange();
+  assert.equal(file.value,""); assert.equal(h.hotbar.getState().active,-1);
+});
+
 test("selecting a saved STL restores canvas focus; same slot and Q put it away without deleting assets",async()=>{
   const h=harness();
   h.document.activeElement={matches:()=>true};

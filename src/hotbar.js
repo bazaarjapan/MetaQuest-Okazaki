@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createHotbarSlots } from "./hotbar-slots.js";
 
 export const hotbarSlot = code => /^Digit[0-9]$/.test(code) ? (Number(code.at(-1)) + 9) % 10 : -1;
 const typing = target => target?.isContentEditable || target?.matches?.("input,textarea,select,[contenteditable=true]");
@@ -16,7 +17,7 @@ export function placementScaleFactor(event, scale) {
   return Math.max(lower,Math.min(upper,desired));
 }
 
-export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvironment, getObstacles = () => [],
+export function createHotbar({ workshop, preferenceStorage, getUser, camera, canvas, scene, getEnvironment, getObstacles = () => [],
   isXR, isXRPending = () => false, menu, isLooking = () => false, isCreative = () => true,
   onActivate = () => {}, pickAvatar = () => null, onPunch = () => {} }) {
   const root = document.createElement("div"); root.id = "stl-hotbar"; root.setAttribute("aria-label", "自分のSTL 10枠");
@@ -29,6 +30,9 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   loginButton.onclick = () => document.querySelector("#school-button").click();
   canvas.parentElement.append(root, hint, crosshair, menuButton, loginButton);
   const file = document.createElement("input"); file.type = "file"; file.accept = ".stl"; file.multiple = true; file.hidden = true; root.append(file);
+  const layout = createHotbarSlots(preferenceStorage);
+  const slotOf = (state, id) => layout.read(state).findIndex(asset => asset && asset.id === id);
+  let picker = null, importNoticeUntil = 0;
   const slots = [], ray = new THREE.Raycaster(), pointer = new THREE.Vector2();
   const footprint = new THREE.Mesh(new THREE.PlaneGeometry(1,1,4,4), new THREE.MeshBasicMaterial({ color: "#32cda5", transparent: true, opacity: .35, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
   footprint.name = "placement-footprint"; footprint.visible = false; scene.add(footprint);
@@ -45,7 +49,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   function closeActions() { stopLongPress(); actionTarget=null; if(actions.open) actions.close(); }
   function openActions(index) {
     if(pending || blocked() || currentState().busy) return;
-    const state=currentState(), asset=state.ownAssets[index];
+    const state=currentState(), asset=layout.read(state)[index];
     const item=state.objects.find(o=>o.assetId===asset?.id && o.committed && o.editable);
     if(!state.canEdit || !item) return;
     cancelGestures(); queuedWheel=null; document.exitPointerLock?.();
@@ -92,7 +96,16 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   const coarsePointer = window.matchMedia?.("(pointer: coarse)");
   const compactHints = () => menu.getState().mobile || Boolean(coarsePointer?.matches);
   let feedbackUntil = 0, restingHint = "";
-  function writeHint(text) { if (hint.textContent !== text) hint.textContent = text; }
+  function writeHint(text) {
+    if (performance.now() < importNoticeUntil) return;
+    if (hint.dataset.import) delete hint.dataset.import;
+    if (hint.textContent !== text) hint.textContent = text;
+  }
+  function importNotice(text, error = false) {
+    importNoticeUntil = error ? performance.now() + 12000 : Infinity;
+    hint.dataset.import = error ? "error" : "pending";
+    hint.textContent = text;
+  }
   function report(text) { feedbackUntil = performance.now() + 4500; writeHint(text); }
   function idleHint(state) {
     if (!state.canEdit) return "";
@@ -112,7 +125,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     if (blocked() || pending || state.busy || !state.canEdit || !workshop.getHeldDraft?.()) return false;
     if (!workshop.cancelDraft()) return false;
     cancelGestures(); queuedWheel=null; placementFailure=null; previewToken=null; previewFootprint=false;
-    aiming=false; active=-1; footprint.visible=false;
+    aiming=false; active=-1; footprint.visible=false; importNoticeUntil=0;
     if(canvas.style) canvas.style.cursor="";
     report("手持ちをしまいました · 保存済みSTLは下の枠からまた選べます");
     activate(); render(); return true;
@@ -177,10 +190,16 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     cancelGestures(); placementFailure=null;
     const state = currentState();
     if (!state.canEdit) { loginButton.click(); return; }
-    const asset = state.ownAssets[index];
-    if (asset && state.current?.assetId===asset.id && workshop.getHeldDraft?.()) { stash(); return; }
+    const asset = layout.read(state)[index];
+    if (!asset) {
+      // A file chooser can be cancelled or remain open across a room change.
+      // Do not switch the selected/held item until a file has been saved.
+      picker = { index, identity: identityToken() };
+      document.exitPointerLock?.(); file.click(); return;
+    }
+    importNoticeUntil = 0;
+    if (state.current?.assetId===asset.id && workshop.getHeldDraft?.()) { stash(); return; }
     active = index; queuedWheel=null;
-    if (!asset) { document.exitPointerLock?.(); file.click(); render(); return; }
     const placed = state.objects.find(item => item.assetId === asset.id && item.committed);
     if (placed) {
       workshop.cancelDraft(); aiming = false; footprint.visible = false;
@@ -207,17 +226,40 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     for(const event of ["pointerup","pointercancel","pointerleave"]) button.addEventListener(event,stopLongPress);
     slots.push(button); root.append(button);
   }
+  file.oncancel = () => { picker = null; };
   file.onchange = async () => {
-    if (pending || !file.files?.length) return;
-    activate();
-    const files = [...file.files]; file.value = ""; pending = true;
+    const request = picker, files = [...(file.files ?? [])];
+    picker = null; file.value = "";
+    const before = currentState(), identity = identityToken();
+    if (pending || !files.length) return;
+    if (!before.canEdit || (request && request.identity !== identity)) {
+      importNotice("教室の接続が変わりました。接続を確認して、もう一度ファイルを選んでください。", true); return;
+    }
+    const boxes = layout.read(before), start = request?.index ?? boxes.indexOf(null);
+    if (before.busy || start < 0 || boxes[start]) {
+      importNotice("空いている枠を確認して、もう一度選んでください。", true); return;
+    }
+    activate(); pending = true;
+    const label = `${(start + 1) % 10}番`;
+    let saved = 0;
+    importNotice(`${label}にSTLを読み込んでいます…`);
     try {
-      await workshop.importFiles(files);
-      const state = currentState(); active = state.ownAssets.findIndex(asset => asset.id === state.current?.assetId);
+      const ok = await workshop.importFiles(files, { onSaved(id) {
+        layout.assign(currentState(), id, start);
+        saved++; renderSignature = "";
+      } });
+      if (identity !== identityToken()) return;
+      const state = currentState();
+      active = slotOf(state, state.current?.assetId);
       aiming = Boolean(state.current && !state.current.committed); lastPreview = -Infinity;
       if(aiming) document.exitPointerLock?.();
-      report(state.message);
-    } finally { pending = false; render(); }
+      importNoticeUntil = 0;
+      if (ok) report(state.message);
+      else importNotice(saved ? state.message : `${label} · ${state.message}`, true);
+    } finally {
+      if (importNoticeUntil === Infinity) importNoticeUntil = 0;
+      pending = false; render();
+    }
   };
   function render(state = currentState()) {
     const user = getUser();
@@ -235,8 +277,9 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     const signature = JSON.stringify([active, state.canEdit, state.thumbnailRevision, state.ownAssets, state.objects.filter(item=>item.committed).map(item=>[item.assetId,item.title])]);
     if (signature === renderSignature) return; renderSignature = signature;
     restingHint = idleHint(state);
+    const boxes = layout.read(state);
     slots.forEach((button,index) => {
-      const asset = state.ownAssets[index], placed = asset && state.objects.find(item=>item.committed && item.assetId===asset.id);
+      const asset = boxes[index], placed = asset && state.objects.find(item=>item.committed && item.assetId===asset.id);
       button.replaceChildren();
       button.classList.toggle("empty-slot", !asset);
       const key = document.createElement("kbd"); key.textContent = String((index+1)%10);
@@ -326,6 +369,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
       }
       if (avatar) return;
     }
+    importNoticeUntil = 0;
     if (!preview(event)) return;
     pending = true;
     placementFailure=null;
@@ -425,6 +469,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
   });
   async function retrieve(expectedId) {
     if (pending || blocked() || isLooking() || !currentState().canEdit || currentState().busy) return;
+    importNoticeUntil = 0;
     cancelGestures();
     const target=ownHit();
     if (!target || (expectedId && target.id!==expectedId)) { report("自分が置いた作品をねらって左長押し、またはRを押してください。"); return; }
@@ -432,7 +477,7 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     try {
       workshop.selectObject(target.id);
       const ok=await workshop.retrieveSelected();
-      if(ok) active=currentState().ownAssets.findIndex(asset=>asset.id===target.assetId);
+      if(ok) active=slotOf(currentState(), target.assetId);
       aiming=ok; lastPreview=-Infinity;
       report(currentState().message);
     } finally {pending=false;render();}
@@ -447,11 +492,11 @@ export function createHotbar({ workshop, getUser, camera, canvas, scene, getEnvi
     const state = currentState(), identity = `${state.userId}:${state.worldId}:${state.canEdit}`;
     if(actionTarget && (identity!==actionTarget.identity || !state.objects.some(o=>o.id===actionTarget.id && o.committed && o.editable) || isXRPending() || document.hidden)) closeActions();
     if (aiming && !pending && (!state.current || state.current.committed)) { aiming=false; report(state.message); }
-    if (identity !== previousIdentity) { cancelGestures();queuedWheel=null; previousIdentity=identity; active=-1; aiming=false; footprint.visible=false; renderSignature=""; feedbackUntil=0; writeHint(""); }
+    if (identity !== previousIdentity) { cancelGestures();queuedWheel=null; previousIdentity=identity; active=-1; aiming=false; footprint.visible=false; renderSignature=""; feedbackUntil=0; importNoticeUntil=0; writeHint(""); }
     // Drafts can also originate in the detailed workshop or survive leaving VR.
     // The hand-held item, not the route used to import it, enables placement.
     if (!aiming && !pending && state.canEdit && !state.busy && workshop.getHeldDraft?.()) {
-      aiming=true; active=state.ownAssets.findIndex(asset=>asset.id===state.current?.assetId);
+      aiming=true; active=slotOf(state, state.current?.assetId);
       lastPreview=-Infinity;
     }
     render(state);
