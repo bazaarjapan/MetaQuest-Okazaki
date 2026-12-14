@@ -69,6 +69,10 @@ test('monument labels fade, stay hidden while watched and reappear after looking
   assert.equal(view(41000,true,17),false,'no flicker across close-up threshold');
   view(42000,true,26);
   assert.equal(view(43000,true,15),true,'approaching again shows the label');
+  object.bounds.max[1]=10;
+  assert.equal(view(44000,true,3),true,'the base of a tall exhibit is still in view');
+  assert.equal(view(48000,true,3),false,'looking at the base does not restart the timer');
+  assert.equal(view(49500,true,9),false,'seeing the center again is not a new visit');
   labels.dispose();
  }
 });

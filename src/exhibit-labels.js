@@ -18,6 +18,7 @@ const labelDuration = 5000, lookAwayDuration = 1000;
 export function createExhibitLabels(scene) {
   const labels=new Map();let last=-Infinity;
   const eye=new THREE.Vector3(),forward=new THREE.Vector3(),offset=new THREE.Vector3(),screen=new THREE.Vector3();
+  const frustum=new THREE.Frustum(), matrix=new THREE.Matrix4();
   let maxScreenWidth=0,expanded=0,visible=0;
   const dispose=entry=>{entry.sprite.removeFromParent();entry.texture.dispose();entry.sprite.material.dispose();};
   return {
@@ -36,7 +37,7 @@ export function createExhibitLabels(scene) {
           const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;
           const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthWrite:false,toneMapped:false}));
           sprite.scale.set(6,1.5,1);sprite.name="exhibit-label";scene.add(sprite);
-          entry={canvas,texture,sprite,anchor:new THREE.Vector3(),center:new THREE.Vector3(),key:"",
+          entry={canvas,texture,sprite,anchor:new THREE.Vector3(),box:new THREE.Box3(),key:"",
             shownAt:null,awaySince:null,near:false};labels.set(object.id,entry);
         }
         const title=exhibitTitle(object),author=object.authorName||"作品";
@@ -62,18 +63,20 @@ export function createExhibitLabels(scene) {
           entry.texture.needsUpdate=true;
         }
         entry.anchor.set((object.bounds.min[0]+object.bounds.max[0])/2,object.bounds.max[1]+1.3,(object.bounds.min[2]+object.bounds.max[2])/2);
-        entry.center.set(entry.anchor.x,(object.bounds.min[1]+object.bounds.max[1])/2,entry.anchor.z);
+        entry.box.min.fromArray(object.bounds.min);
+        entry.box.max.fromArray(object.bounds.max);
       }
       }
       maxScreenWidth=0;expanded=0;visible=0;
-      if(viewCamera){viewCamera.getWorldPosition(eye);viewCamera.getWorldDirection(forward);}
+      if(viewCamera){
+        viewCamera.getWorldPosition(eye);viewCamera.getWorldDirection(forward);
+        frustum.setFromProjectionMatrix(matrix.multiplyMatrices(viewCamera.projectionMatrix,viewCamera.matrixWorldInverse));
+      }
       for(const entry of labels.values()){
-        const {sprite,canvas,detailed,distance,anchor,center}=entry;
+        const {sprite,canvas,detailed,distance,anchor}=entry;
         // Check the work before clamping the plate. Otherwise a monument
         // outside the field of view can leave a card stuck to the screen edge.
-        if (viewCamera) screen.copy(center).project(viewCamera);
-        const inView=!viewCamera || (Math.abs(screen.x)<=1 && Math.abs(screen.y)<=1 && Math.abs(screen.z)<=1);
-        if (!inView) {
+        if (viewCamera && !frustum.intersectsBox(entry.box)) {
           entry.awaySince ??= time;
           sprite.visible=false; continue;
         }
