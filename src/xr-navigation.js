@@ -14,10 +14,10 @@ export function horizontalViewAxes(orientation, fallbackYaw = 0) {
   return { yaw, forward: [-Math.sin(yaw), 0, -Math.cos(yaw)], right: [Math.cos(yaw), 0, -Math.sin(yaw)] };
 }
 
-export function createXRFlightStart() { return { pending: false, seenPose: false, seenRight: false, recovery: null }; }
+export function createXRFlightStart() { return { pending: false, seenPose: false, seenRight: false, recovery: null, rightReady: false }; }
 export function armXRFlightStart(start) { cancelXRFlightStart(start); start.pending = true; }
 export function cancelXRFlightStart(start) {
-  start.pending = start.seenPose = start.seenRight = false;
+  start.pending = start.seenPose = start.seenRight = start.rightReady = false;
   start.recovery = null;
 }
 
@@ -34,6 +34,22 @@ function centered(gamepad) {
 
 export function neutralXRGamepad(gamepad) {
   return !xrActionPressed(gamepad) && centered(gamepad);
+}
+
+// A deliberate Mode 2 translation is also a resume command. Only the right
+// stick has to return to centre. Never replay a deflection held across a stop.
+export function pollXRPlaneStart(start, right, allowed) {
+  if (!allowed || !right || xrActionPressed(right.gamepad)) {
+    start.rightReady = false;
+    return false;
+  }
+  if (centered(right.gamepad)) {
+    start.rightReady = true;
+    return false;
+  }
+  const resume = start.rightReady;
+  start.rightReady = false;
+  return resume;
 }
 
 export function xrSticksCentered(left, right) {

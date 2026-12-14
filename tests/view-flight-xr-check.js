@@ -96,7 +96,7 @@
     device.updateVisibilityState("visible"); await wait(250);
     check(!state().free && idle(),"visibility-recovery-does-not-auto-restart");
     right.updateAxes("thumbstick",0,-1); await wait(250);
-    check(!state().free && idle(),"new-stick-does-not-override-visibility-stop");
+    check(state().free && !idle(),"fresh-right-stick-resumes-after-visible");
     right.updateAxes("thumbstick",0,0);
     await button("left","x-button"); check(!state().vrPanel.visible,"X-still-hides-entire-menu");
     device.controllers.left.updateButtonValue("x-button",1); await until(()=>!state().xr);
@@ -117,8 +117,22 @@
     right.updateAxes("thumbstick",0,0); left.updateButtonValue("squeeze",0); await until(idle);
     await button("right","b-button"); await wait(250);
     left.connected=false; await wait(250); left.connected=true; await wait(250);
-    right.updateAxes("thumbstick",0,-1); await wait(250);
     check(!state().free && idle(),"B-stop-is-not-overridden-by-entry-default");
+    for (const [x,y,name] of [[0,-1,"forward"],[0,1,"back"],[1,0,"right"],[-1,0,"left"]]) {
+      if (state().free) await button("right","b-button");
+      const before=[...state().rig];
+      right.updateAxes("thumbstick",x,y);
+      await until(()=>state().free && distance(before,state().rig)>.1);
+      check(Math.abs(state().rig[1]-before[1])<.001,"level-"+name+"-after-B-stop");
+      right.updateAxes("thumbstick",0,0); await until(idle);
+    }
+    await button("right","a-button");
+    const point=[...state().rig];
+    check(!state().free && idle(),"A-stops-at-the-next-sight");
+    right.updateAxes("thumbstick",0,-1);
+    await until(()=>state().free && distance(point,state().rig)>.1);
+    check(Math.abs(state().rig[1]-point[1])<.001,"level-forward-after-A");
+    right.updateAxes("thumbstick",0,0); await until(idle);
     report={passed:true,environment:"Real browser + IWER Quest 3, NOT physical headset",results};
   } catch(error) { report={passed:false,error:error.message,results}; }
   finally {
