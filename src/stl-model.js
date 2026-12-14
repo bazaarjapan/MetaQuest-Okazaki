@@ -13,8 +13,8 @@ function positionsBounds(positions) {
   return { min, max };
 }
 
-function validateTriangles(positions) {
-  if (!positions.length || positions.length % 9 || positions.length / 9 > STL_LIMITS.maxTriangles) throw new Error("STL must contain 1 to 20000 triangles");
+function validateTriangles(positions, limit = STL_LIMITS.maxTriangles) {
+  if (!positions.length || positions.length % 9 || positions.length / 9 > limit) throw new Error("STL must contain 1 to 20000 triangles");
   const bounds = positionsBounds(positions);
   for (let i = 0; i < positions.length; i += 9) {
     const ax = positions[i + 3] - positions[i], ay = positions[i + 4] - positions[i + 1], az = positions[i + 5] - positions[i + 2];
@@ -46,6 +46,16 @@ function* meaningfulLines(text) {
 
 /** Parse strict ASCII or exact-length binary STL, including binary 'solid' headers. */
 export function parseSTL(input) {
+  return readSTL(input, STL_LIMITS.maxTriangles);
+}
+
+// Only the local file picker may read a dense model for reduction. Every
+// stored or downloaded asset still goes through the strict parseSTL above.
+export function parseSTLForImport(input) {
+  return readSTL(input, Math.floor((STL_LIMITS.maxBytes - 84) / 50));
+}
+
+function readSTL(input, limit) {
   const bytes = input instanceof Uint8Array ? input : input instanceof ArrayBuffer ? new Uint8Array(input) : null;
   if (!bytes || !bytes.byteLength || bytes.byteLength > STL_LIMITS.maxBytes) throw new Error("STL must be a nonempty file of at most 6 MiB");
   let positions;
@@ -53,7 +63,7 @@ export function parseSTL(input) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const triangles = view.getUint32(80, true);
     if (84 + triangles * 50 === bytes.byteLength) {
-      if (!triangles || triangles > STL_LIMITS.maxTriangles) throw new Error("STL must contain 1 to 20000 triangles");
+      if (!triangles || triangles > limit) throw new Error("STL must contain 1 to 20000 triangles");
       positions = new Float32Array(triangles * 9);
       for (let triangle = 0; triangle < triangles; triangle++) {
         const offset = 84 + triangle * 50;
@@ -82,7 +92,7 @@ export function parseSTL(input) {
         break;
       }
       if (line === undefined) throw new Error("STL endsolid marker is missing");
-      if (values.length / 9 >= STL_LIMITS.maxTriangles) throw new Error("STL has too many triangles");
+      if (values.length / 9 >= limit) throw new Error("STL has too many triangles");
       const normal = /^facet[ \t]+normal[ \t]+(\S+)[ \t]+(\S+)[ \t]+(\S+)$/i.exec(line);
       if (!normal) throw new Error("STL facet normal is malformed");
       normal.slice(1).forEach(readNumber);
@@ -96,7 +106,7 @@ export function parseSTL(input) {
     }
     positions = new Float32Array(values);
   }
-  return { positions, triangles: positions.length / 9, bounds: validateTriangles(positions) };
+  return { positions, triangles: positions.length / 9, bounds: validateTriangles(positions, limit) };
 }
 
 /** Explicit CAD axis conversion, then XZ-center/Y-bottom normalization. No unit conversion. */
