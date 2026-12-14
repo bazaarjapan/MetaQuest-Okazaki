@@ -12,14 +12,16 @@ export function exhibitDescriptionLines(value,characters=18,limit=4){
   if(text.length>characters*limit)lines[limit-1]=Array.from(lines[limit-1]).slice(0,characters-1).join('')+'…';
   return lines;
 }
+const labelDuration = 5000, lookAwayDuration = 1000;
+
 // Only nearby exhibits need labels; textures are reused until their text changes.
 export function createExhibitLabels(scene) {
   const labels=new Map();let last=-Infinity;
   const eye=new THREE.Vector3(),forward=new THREE.Vector3(),offset=new THREE.Vector3(),screen=new THREE.Vector3();
-  let maxScreenWidth=0,expanded=0;
+  let maxScreenWidth=0,expanded=0,visible=0;
   const dispose=entry=>{entry.sprite.removeFromParent();entry.texture.dispose();entry.sprite.material.dispose();};
   return {
-    update({objects,position,time,enabled=true,camera=null,viewportHeight=0,maxPixels=220}){
+    update({objects,position,time,enabled=true,camera=null,viewCamera=camera,viewportHeight=0,maxPixels=220}){
       if(time-last>=400 || !enabled){
       last=time;
       const nearby=enabled?objects.filter(o=>o.bounds&&Math.hypot(o.position[0]-position.x,o.position[2]-position.z)<100)
@@ -34,13 +36,19 @@ export function createExhibitLabels(scene) {
           const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;
           const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthWrite:false,toneMapped:false}));
           sprite.scale.set(6,1.5,1);sprite.name="exhibit-label";scene.add(sprite);
-          entry={canvas,texture,sprite,anchor:new THREE.Vector3(),key:""};labels.set(object.id,entry);
+          entry={canvas,texture,sprite,anchor:new THREE.Vector3(),center:new THREE.Vector3(),key:"",
+            shownAt:null,awaySince:null,near:false};labels.set(object.id,entry);
         }
         const title=exhibitTitle(object),author=object.authorName||"作品";
         const detailed=object.id===closest?.id&&Math.hypot(object.position[0]-position.x,object.position[2]-position.z)<18&&Boolean(object.description?.trim());
         const description=detailed?exhibitDescriptionLines(object.description):[];
         entry.detailed=detailed;
         entry.distance=Math.hypot(object.position[0]-position.x,object.position[2]-position.z);
+        // Give someone approaching from afar a chance to read the close-up
+        // plate. Small steps at the 18m threshold must not restart its timer.
+        if (!entry.near && entry.distance < 18) {
+          entry.near=true; entry.shownAt=null;
+        } else if (entry.distance > 22) entry.near=false;
         const key=title+"\n"+author+'\n'+description.join('\n');
         if(key!==entry.key){
           entry.key=key;const nextHeight=detailed?250:128,resizing=entry.canvas.height!==nextHeight;entry.canvas.height=nextHeight;
@@ -54,11 +62,27 @@ export function createExhibitLabels(scene) {
           entry.texture.needsUpdate=true;
         }
         entry.anchor.set((object.bounds.min[0]+object.bounds.max[0])/2,object.bounds.max[1]+1.3,(object.bounds.min[2]+object.bounds.max[2])/2);
+        entry.center.set(entry.anchor.x,(object.bounds.min[1]+object.bounds.max[1])/2,entry.anchor.z);
       }
       }
-      maxScreenWidth=0;expanded=0;
-      if(camera){camera.getWorldPosition(eye);camera.getWorldDirection(forward);}
-      for(const {sprite,canvas,detailed,distance,anchor} of labels.values()){
+      maxScreenWidth=0;expanded=0;visible=0;
+      if(viewCamera){viewCamera.getWorldPosition(eye);viewCamera.getWorldDirection(forward);}
+      for(const entry of labels.values()){
+        const {sprite,canvas,detailed,distance,anchor,center}=entry;
+        // Check the work before clamping the plate. Otherwise a monument
+        // outside the field of view can leave a card stuck to the screen edge.
+        if (viewCamera) screen.copy(center).project(viewCamera);
+        const inView=!viewCamera || (Math.abs(screen.x)<=1 && Math.abs(screen.y)<=1 && Math.abs(screen.z)<=1);
+        if (!inView) {
+          entry.awaySince ??= time;
+          sprite.visible=false; continue;
+        }
+        if (entry.awaySince!==null && time-entry.awaySince>=lookAwayDuration) entry.shownAt=null;
+        entry.awaySince=null;
+        entry.shownAt ??= time;
+        const remaining=labelDuration-(time-entry.shownAt);
+        if (remaining<=0) { sprite.visible=false; continue; }
+        sprite.material.opacity=Math.min(1,remaining/450);
         sprite.position.copy(anchor);
         const depth=camera?offset.copy(sprite.position).sub(eye).dot(forward):0;
         const top=viewportHeight<500?70:140,bottom=viewportHeight<500?90:130;
@@ -76,11 +100,12 @@ export function createExhibitLabels(scene) {
           screen.y=Math.max(-1+halfY+2*bottom/viewportHeight,Math.min(1-halfY-2*top/viewportHeight,screen.y));
           sprite.position.copy(screen).unproject(camera);
         }
+        if(sprite.visible)visible++;
         if(sprite.visible&&detailed)expanded++;
         if(camera&&depth>0)maxScreenWidth=Math.max(maxScreenWidth,width*camera.projectionMatrix.elements[5]*viewportHeight/(2*depth));
       }
     },
-    getState:()=>({count:labels.size,maxScreenWidth,expanded}),
+    getState:()=>({count:labels.size,visible,maxScreenWidth,expanded}),
     dispose(){for(const entry of labels.values())dispose(entry);labels.clear();}
   };
 }

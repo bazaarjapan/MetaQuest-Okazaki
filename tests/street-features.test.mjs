@@ -42,6 +42,36 @@ test('near plates expand safely and dispose the resized texture when moving away
   assert.equal(scene.children[0].material.depthTest,true,'VR retains real-world occlusion');assert.equal(scene.children[0].renderOrder,0);
  }finally{labels.dispose();globalThis.document=previous;}assert.equal(scene.children.length,0);
 });
+test('monument labels fade, stay hidden while watched and reappear after looking away in PC and XR',t=>{
+ const previous=globalThis.document,ctx={clearRect(){},fillRect(){},fillText(){}};
+ globalThis.document={createElement:()=>({getContext:()=>ctx})};
+ t.after(()=>{globalThis.document=previous;});
+ for(const xr of [false,true])for(const description of ['','展示について']) {
+  const scene=new THREE.Scene(),labels=createExhibitLabels(scene),camera=new THREE.PerspectiveCamera(60,1,.1,200);
+  const object={id:'work',title:'モニュメント',authorName:'生徒',description,position:[0,0,0],bounds:{min:[-1,0,-1],max:[1,2,1]}};
+  function view(time,looking=true,z=7){
+   camera.position.set(0,1.6,z);camera.lookAt(looking?0:40,1.6,looking?0:z-1);camera.updateMatrixWorld();
+   labels.update({objects:[{...object}],position:{x:0,z},time,camera:xr?null:camera,viewCamera:camera,viewportHeight:720});
+   return scene.children[0].visible;
+  }
+  assert.equal(view(0,false),false,'off-axis work must not pin a card to the edge');
+  assert.equal(view(6000),true,'first view starts timer');
+  assert.equal(view(10900),true);
+  assert.ok(scene.children[0].material.opacity<1);
+  assert.equal(view(11000),false);
+  assert.equal(labels.getState().expanded,0);
+  assert.equal(view(30000),false,'new snapshots do not restart the timer');
+  view(31000,false);assert.equal(view(31300),false,'brief head movement');
+  view(32000,false);assert.equal(view(33100),true);
+  assert.equal(scene.children[0].material.opacity,1);
+  assert.equal(view(39000),false);
+  assert.equal(view(40000,true,19),false);
+  assert.equal(view(41000,true,17),false,'no flicker across close-up threshold');
+  view(42000,true,26);
+  assert.equal(view(43000,true,15),true,'approaching again shows the label');
+  labels.dispose();
+ }
+});
 test('exhibit labels cap their projected width at close range and preserve the world size limit',()=>{
  for(const height of [320,720,1400])for(const fov of [35,60,90])for(const depth of [.05,1,4,20,100]){
   const camera=new THREE.PerspectiveCamera(fov,1,0.01,1000),projectionY=camera.projectionMatrix.elements[5];

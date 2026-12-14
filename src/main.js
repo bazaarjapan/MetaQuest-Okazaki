@@ -1916,7 +1916,7 @@ renderer.setAnimationLoop((time, frame) => {
       boosting: soundMovement.animation === "boost",
     });
     exhibitLabels.update({objects:schoolState.objects,position:userPosition(),time,enabled:activityAllowed,
-      camera:state.xr?null:camera,viewportHeight:viewport.clientHeight,maxPixels:Math.min(300,viewport.clientWidth*.65)});
+      camera:state.xr?null:camera,viewCamera:camera,viewportHeight:viewport.clientHeight,maxPixels:Math.min(300,viewport.clientWidth*.65)});
     radar.update({position:userPosition(),yaw:creative.getState().mode==="creative"?creative.getState().yaw:
       new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()),"YXZ").y,
       objects:schoolState.objects,participants:schoolState.connection==="connected"?schoolState.participants:[],
