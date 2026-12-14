@@ -503,6 +503,29 @@ test("large STL size previews coalesce terrain checks, validate on save and disc
   assert.equal(f.workshop.getState().current.committed, true);
 });
 
+test("teacher roster can visit a distant student work outside the current drawing budget", async t => {
+  const stl = new ArrayBuffer(84 + 50 * 20000), data = new DataView(stl);
+  data.setUint32(80, 20000, true);
+  for (let i=0; i<20000; i++) {
+    data.setFloat32(84+50*i+24, 1, true);
+    data.setFloat32(84+50*i+40, 1, true);
+  }
+  const f = await fixture(t, connected(), stl, 20000);
+  const assets = Array.from({length:11},(_,i)=>f.metadata("pupil-"+i));
+  const objects = assets.map(({ownerId,id,triangles},i) => ({
+    id:"work-"+i, assetId:id, ownerId, triangles, name:"作品"+i, position:[10*i,5,3],
+    scale:[1,1,1], rotation:[0,0,0], bounds:{min:[10*i,5,3],max:[10*i+1,6,3]}
+  }));
+  f.client.replace({...connected(),user:{id:"user-a",role:"teacher"},assets,objects});
+  await f.settle(() => f.workshop.getState().committed===10);
+  assert.equal(f.workshop.selectObject("work-10"),false);
+  assert.equal(await f.workshop.locateObject("work-10"),true);
+  assert.equal(f.calls.located.id,"work-10");
+  assert.equal(f.workshop.getState().current.editable,false);
+  assert.equal(await f.workshop.locateObject("unknown"),false);
+  assert.equal(f.calls.edits,0);
+});
+
 test("other owners render but every mutation and import reuse remains own-only", async (t) => {
   const f = await fixture(t); const asset = f.metadata("user-b"), id = crypto.randomUUID();
   f.client.replace({ ...connected(), assets: [asset], objects: [{ id, assetId: asset.id, ownerId: "user-b", name: "他の生徒", position: [2,5,2], rotation: [0,0,0], scale: [1,1,1], triangles: 1 }] });
@@ -518,16 +541,16 @@ test("other owners render but every mutation and import reuse remains own-only",
   assert.equal(await f.workshop.cycleOwnAsset(), false); assert.equal(f.calls.edits, 0);
 });
 
-test("scale multiplication clamps rounding overshoot but still rejects genuinely excessive transforms",async t=>{
+test("scale can pass 100 even when a large preview extends beyond this map",async t=>{
   const f=await fixture(t);await f.workshop.importFiles([f.file()]);
   f.registry.get('object-scale').value='98.1';f.registry.get('object-scale').dispatch('change');
   f.workshop.adjustSelected({scaleFactor:100/98.1});
-  assert.deepEqual(f.workshop.getState().current.scale,[100,100,100]);
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-100)<1e-10));
   assert.ok(!f.workshop.getState().message.includes('値が範囲外'));
-  assert.equal(f.workshop.adjustSelected({scaleFactor:2}).valid,false);
-  assert.deepEqual(f.workshop.getState().current.scale,[100,100,100]);
-  f.workshop.adjustSelected({scaleFactor:1e-8});
-  assert.deepEqual(f.workshop.getState().current.scale,[1e-6,1e-6,1e-6]);
+  f.workshop.adjustSelected({scaleFactor:2});
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-200)<1e-10));
+  f.workshop.adjustSelected({scaleFactor:5e-9});
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-1e-6)<1e-18));
 });
 test("preview preserves committed mesh; cancel and remote restore keep latest state", async (t) => {
   const f = await fixture(t); await f.workshop.importFiles([f.file()]); await f.workshop.commitSelected(); await f.settle();

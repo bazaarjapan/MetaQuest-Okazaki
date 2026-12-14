@@ -24,7 +24,7 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
     temp:new THREE.Vector3(), ...navigation, ...ground, stickAxes,updateFlight,resetFlight,flightConfig,
     xrGround:ground.createXRGroundState(), terrainOnlySample:()=>null,
     regionalPlacementEnvironment:Object.assign(()=>({error:"terrain unavailable"}),{sampleBuildingHeight:()=>null}),
-    vrWorkshop:{isPicking:()=>false}, workshop:{group:{children:[]}},
+    vrWorkshop:{isPicking:()=>false}, workshop:{group:{children:[]}}, occupiedCreationBoxes:()=>[],
     trackedControllerSource:controller=>controller.visible?controller.source:null,
     setFree:value=>{state.free=value;navigation.cancelXRFlightStart(scope.xrFlightStart);resetFlight(scope.flight);},
     cancelExitHold:()=>{}, exitHold:{},updateExitHold:()=>({progress:0}),vrReturnButton:{update:()=>{}},

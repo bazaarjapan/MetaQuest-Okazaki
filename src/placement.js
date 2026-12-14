@@ -7,6 +7,13 @@ const MAX_QUERY_CELLS = 20000;
 const MAX_CHECKS = 1000000;
 const MAX_PIECES = 4096;
 
+// X/Z locate the footprint on the map. Y is recomputed from the terrain
+// and may be well above it if the model's local origin is at the top.
+export function validPlacementOrigin(position) {
+  return Array.isArray(position) && position.length === 3 && position.every((v, axis) =>
+    Number.isFinite(v) && (axis === 1 ? Number.isFinite(Math.fround(v)) : Math.abs(v) <= 25000));
+}
+
 function vector(value, name) {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) throw new Error(`Invalid ${name}`);
   return value;
@@ -199,7 +206,9 @@ function transformedPositions(source, rotation, scale, position) {
   for (let i = 0; i < source.length; i += 3) {
     const x = source[i] * scale[0], y = source[i + 1] * scale[1], z = source[i + 2] * scale[2];
     const values = [matrix[0] * x + matrix[1] * y + matrix[2] * z + position[0], matrix[3] * x + matrix[4] * y + matrix[5] * z, matrix[6] * x + matrix[7] * y + matrix[8] * z + position[2]];
-    for (let axis = 0; axis < 3; axis++) { result[i + axis] = values[axis]; min[axis] = Math.min(min[axis], values[axis]); max[axis] = Math.max(max[axis], values[axis]); }
+    for (let axis = 0; axis < 3; axis++) {
+      if (!Number.isFinite(Math.fround(values[axis]))) throw Error("Invalid transformed coordinate");
+      result[i + axis] = values[axis]; min[axis] = Math.min(min[axis], values[axis]); max[axis] = Math.max(max[axis], values[axis]); }
   }
   return { positions: result, bounds: { min, max } };
 }
@@ -208,9 +217,8 @@ export function placementFootprint(candidate) {
   const p=candidate?.positions;
   if(!(p instanceof Float32Array) || !p.length || p.length%9 || p.length>180000 || !p.every(Number.isFinite)) throw Error("Invalid object triangles");
   const rotation=vector(candidate.rotation,"rotation"),scale=vector(candidate.scale,"scale"),position=vector(candidate.position,"position");
-  if(scale.some(v=>v<1e-6||v>100)||position.some(v=>Math.abs(v)>1e7)||rotation.some(v=>Math.abs(v)>Math.PI*100)) throw Error("Invalid object transform");
+  if(scale.some(v=>v<1e-6||!Number.isFinite(Math.fround(v)))||!validPlacementOrigin(position)||rotation.some(v=>Math.abs(v)>Math.PI*100)) throw Error("Invalid object transform");
   const {min,max}=transformedPositions(p,rotation,scale,position).bounds;
-  if(max.some((v,i)=>v-min[i]>100+EPSILON))throw Error("Object dimensions must not exceed 100 metres");
   return [min[0],min[2],max[0],max[2]];
 }
 export const placementIntersects=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
@@ -229,7 +237,7 @@ export function terrainCoversBox(terrain, box) {
 
 /**
  * Validate real transformed triangles. Returns {valid, position, bounds, error}.
- * Candidate XYZ rotation is radians; positive XYZ scale is 1e-6..100. Y is
+ * Candidate XYZ rotation is radians; positive XYZ scale is at least 1e-6. Y is
  * snapped, not trusted. A conservative XZ bounding rectangle must be entirely
  * covered by terrain and must not touch any projected obstacle, even walls.
  * Unknown ground, excessive complexity, out-of-region geometry fail closed.
@@ -246,11 +254,10 @@ export function validatePlacement(candidate, { terrain, obstacles = [], bounds, 
       if (![ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx].some((value) => value !== 0)) throw new Error("Object contains a degenerate triangle");
     }
     const position = vector(candidate.position, "position"), rotation = vector(candidate.rotation, "rotation"), scale = vector(candidate.scale, "scale");
-    if (scale.some((value) => value < 1e-6 || value > 100)) throw new Error("Scale must be positive and between 0.000001 and 100");
-    if (position.some((value) => Math.abs(value) > 1e7) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
+    if (scale.some((value) => value < 1e-6 || !Number.isFinite(Math.fround(value)))) throw new Error("Scale must be at least 0.000001 and renderable");
+    if (!validPlacementOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new Error("Valid placement region bounds are required");
     const transformed = transformedPositions(source, rotation, scale, position), worldBounds = transformed.bounds;
-    if (worldBounds.max.some((value, axis) => value - worldBounds.min[axis] > 100 + EPSILON)) throw new Error("Object dimensions must not exceed 100 metres");
     const box = [worldBounds.min[0], worldBounds.min[2], worldBounds.max[0], worldBounds.max[2]];
     if (box[0] < bounds[0] || box[1] < bounds[1] || box[2] > bounds[2] || box[3] > bounds[3]) throw new Error("Object is outside the editable region");
     const budget = { checks: 0 }, grounds = (Array.isArray(terrain)?terrain:[terrain]).map(getIndex);
@@ -297,8 +304,9 @@ export function validatePlacement(candidate, { terrain, obstacles = [], bounds, 
         }
       }
     }
-    if (!Number.isFinite(snappedY)) throw new Error("Cannot determine a valid terrain contact");
+    if (!Number.isFinite(Math.fround(snappedY))) throw new Error("Cannot determine a valid terrain contact");
     worldBounds.min[1] += snappedY; worldBounds.max[1] += snappedY;
+    if (![worldBounds.min[1],worldBounds.max[1]].every(v => Number.isFinite(Math.fround(v)))) throw new Error("Invalid transformed coordinate");
     return { valid: true, position: [position[0], snappedY, position[2]], bounds: worldBounds, error: null };
   } catch (error) {
     return { valid: false, position: null, bounds: null, error: error instanceof Error ? error.message : "Invalid placement" };

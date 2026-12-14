@@ -1,17 +1,19 @@
 import { parseSTL, parseSTLForImport, normalizeSTLPositions, STL_LIMITS } from "./stl-model.js";
 import { reduceSTL } from "./stl-reduction.js";
+import { convertLargeSTL } from "./stl-large-file.js";
 import { createFinishGallery, createSTLDesignPicker } from "./stl-finish-gallery.js";
 import { createSTLEditorPreview } from "./stl-editor-preview.js";
 import { createSTLThumbnailRenderer } from "./stl-thumbnail.js";
 import { validatePlacement } from "./placement.js";
 import { workshopAccess, canEditWorkshopObject, createWorkshopScope, safeWorkshopTransform,
-  sharedObjectOverlap } from "./workshop-access.js";
+  sharedObjectOverlap, nearbyCreations } from "./workshop-access.js";
 import "./workshop.css";
 import { stlColor, validSTLColor, describeWorkLocation, validExhibitText, exhibitTitle } from "./workshop-presentation.js";
 import { stlFinish, stlSurface, validSTLFinish, validSTLSurface } from "./stl-appearance.js";
 import { applySTLFinish } from "./stl-finish-material.js";
 
-const MAX_ASSETS = 10, MAX_WORLD_TRIANGLES = 200000, MAX_CACHE_TRIANGLES = 220000;
+const MAX_ASSETS = 10, PEER_TRIANGLES = 200000;
+const MAX_CACHE_TRIANGLES = PEER_TRIANGLES + (MAX_ASSETS + 2) * STL_LIMITS.maxTriangles;
 const degrees = (r) => r * 180 / Math.PI;
 const radians = (d) => d * Math.PI / 180;
 function explainError(error) {
@@ -22,20 +24,17 @@ function explainError(error) {
   if (/asset_already_placed/.test(message)) return "このSTLは設置済みです。左長押しで回収してから置き直してください。";
   if (/own_object_limit/.test(message)) return "同時に置ける自分の作品は10点までです。先に回収してください。";
   if (/overlap/.test(message)) return "設置済みのSTL作品に重なっています。別の場所を選んでください。";
-  if (/asset_limit|quota/.test(message)) return "自分のSTLはワールドごとに10個・合計25MiBまでです。";
+  if (/asset_limit|quota/.test(message)) return "自分のSTLはワールドごとに10個までです。";
   if (/invalid_filename/.test(message)) return "ファイル名を短くして、拡張子を .stl にしてください。";
   if (/request_timeout|asset_upload_timeout|school_unavailable/.test(message)) return "通信が中断されました。保存済みのSTLを確認し、追加されていない場合はもう一度選んでください。";
-  if (/world_triangle_limit/.test(message)) return "ワールド全体の作品は20万三角形までです。";
   if (/world_object_limit/.test(message)) return "ワールドの作品数が上限に達しています。";
   if (/disconnected|connection/.test(message)) return "共同ワールドに接続してから操作してください。";
   if (/placement_source_unavailable/.test(message)) return "地面の標高データを取得できませんでした。STLは手元に残っています。少し待って再度置いてください。";
   if (/still loading/.test(message)) return "周辺の地面を読み込んでいます。近づいて少し待ってください。";
   if (/outside the editable region/.test(message)) return "表示できる岡崎の街の範囲からはみ出しています。";
   if (/terrain|terrain contact/.test(message)) return "作品の下全体の実地形を確認できません。近づいて地面の読み込みを待つか、別の場所を選んでください。";
-  if (/dimensions/.test(message)) return "作品の大きさは各方向100mまでです。縮尺を小さくしてください。";
   if (/complex/.test(message)) return "形状が複雑すぎて安全に配置を確認できません。簡略化したSTLを使ってください。";
   if (/triangles|stl_triangle_limit/.test(message)) return "STLの三角形は1～20,000枚にしてください。多すぎる場合は形状を簡略化してください。";
-  if (/6 MiB|size limit/.test(message)) return "STLは6MiBまでです。ファイルを小さくしてください。";
   if (/degenerate/.test(message)) return "STLに面積のない三角形があります。CADで形状を修復してください。";
   if (/hash|metadata/.test(message)) return "保存されたSTLの整合性を確認できません。再読込してください。";
   if (/STL|surface|coordinate|invalid_stl/.test(message)) return "STLの形式や座標が不正です。CADから書き出し直してください。";
@@ -67,13 +66,14 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   const q = (id) => dialog.querySelector(`#${id}`);
   const fields = ["x", "z", "scale", "rx", "ry", "rz"];
   const remote = new Map(), models = new Map(), loading = new Map(), failures = new Map();
+  let lastView = null, viewCheck = 0;
   const thumbnails = new Map();
   let thumbnailRenderer, thumbnailQueue = Promise.resolve(), thumbnailRevision = 0;
   const scope = createWorkshopScope(), ray = new THREE.Raycaster();
   let state = schoolClient?.getState() ?? {}, selected = null, draft = null;
   let picking = false, operation = null, activeLoads = 0, message = "ログインして共同ワールドに参加すると作品を配置できます。";
   let syncScheduled = false, destroyed = false;
-  let locator = null, locatedId = null;
+  let locator = null, locatedId = null, visitTarget = null;
   let colorSelectionKey = "", exhibitSelectionKey = "";
   let typingScaleFor = null, invalidScaleFor = null;
   let scaleValidationTimer;
@@ -173,7 +173,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     clearLocator();
     clearDraft(); colorSelectionKey = ""; exhibitSelectionKey = "";
     for (const item of remote.values()) disposeMesh(item.mesh);
-    remote.clear(); selected = null;
+    remote.clear(); selected = null; lastView = null; viewCheck = 0; visitTarget = null;
     for (const model of models.values()) model.geometry.dispose();
     models.clear();
     for (const task of loading.values()) task.resolve?.(null);
@@ -214,7 +214,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     else if (busy()) hint = "処理中です。しばらくお待ちください。";
     else if (!item) hint = "作品を選ぶか、STLファイルを追加してください。";
     else if (!canChange(item)) hint = "ほかの人の作品です。作者だけが変更できます。";
-    else if (invalidScaleFor === item) hint = "縮尺に0.000001〜100の数値を入力してください。";
+    else if (invalidScaleFor === item) hint = "縮尺に0.000001以上の数値を入力してください。";
     else if (disabledDraft) hint = draft.placementHint || "「地面を選んで移動」で、空いている場所を選んでください。";
     else if (kind === "create") hint = "未配置の作品です。今の見た目で、選んだ場所に置きます。";
     else if (kind === "paint") hint = "色と仕上げを、今の場所にある作品へ保存します。";
@@ -296,7 +296,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     applySTLFinish(mesh, invalid ? "solid" : mesh.userData.stlFinish, mesh.userData.stlSurface);
   }
   function modelReferences() {
-    const ids = new Set((state.objects ?? []).map((object) => object.assetId));
+    const ids = new Set([...remote.values()].map(object => object.assetId));
     if (draft) ids.add(draft.assetId); return ids;
   }
   function makeCacheSpace(triangles, keepId) {
@@ -381,15 +381,36 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     thumbnailQueue = job.then(url => { if (!url && thumbnails.get(key) === job) thumbnails.delete(key); });
     return job;
   }
+  function updateView(time) {
+    if (!lastView || time < viewCheck) return;
+    viewCheck = time + 500;
+    const point = getViewPosition();
+    if (Math.hypot(point.x - lastView.x, point.z - lastView.z) >= 3) scheduleSync();
+  }
   function syncObjects() {
     if (!access().canEdit) return;
     if (thumbnails.size) {
       const liveKeys = new Set(ownAssets().map(assetKey));
       for (const key of thumbnails.keys()) if (!liveKeys.has(key)) { thumbnails.delete(key); thumbnailRevision++; }
     }
-    const entries = state.objects ?? [], assets = new Map((state.assets ?? []).filter(validAsset).map((asset) => [asset.id, asset]));
-    if (entries.length > 340 || entries.reduce((sum, object) => sum + (object.triangles ?? MAX_WORLD_TRIANGLES + 1), 0) > MAX_WORLD_TRIANGLES) {
-      setMessage("ワールドの作品数・形状が表示上限を超えています。再接続してください。"); return;
+    const assets = new Map((state.assets ?? []).filter(validAsset).map((asset) => [asset.id, asset]));
+    const objects = state.objects ?? [];
+    if (objects.length > 340) { setMessage("ワールドの作品数が上限を超えています。"); return; }
+    const userId = access().userId;
+    const peers = objects.reduce((sum,o) => sum + (o.ownerId === userId ? 0 : o.triangles), 0);
+    const point = peers > PEER_TRIANGLES ? getViewPosition() : null;
+    lastView = point && { x: point.x, z: point.z };
+    const entries = point ? nearbyCreations(objects, userId, point, PEER_TRIANGLES) : objects;
+    // The roster lists the entire class. Keep an explicit navigation target
+    // addressable even before the viewer has moved into its neighbourhood.
+    if (point) {
+      for (const object of objects) {
+        if ((object.id === visitTarget || object.id === selected) && !entries.includes(object)) entries.push(object);
+      }
+    }
+    const wanted = new Set(entries.map(o => o.assetId));
+    for (const [id,task] of loading) {
+      if (!task.started && !task.resolve && !wanted.has(id)) loading.delete(id);
     }
     const ids = new Set(entries.map((object) => object.id));
     for (const [id, item] of remote) if (!ids.has(id)) { disposeMesh(item.mesh); remote.delete(id); }
@@ -469,7 +490,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     if (!draft || !requireAccess(false)) return { valid: false };
     if (!safeWorkshopTransform({ position, rotation, scale })) {
       draft.valid = false; displayAppearance(draft, true);
-      draft.placementHint = "値が範囲外です。縮尺は0.000001〜100、回転は±18000°以内で指定してください。";
+      draft.placementHint = "値が範囲外です。縮尺は0.000001以上、回転は±18000°以内で指定してください。";
       setMessage(draft.placementHint, { coveredByHint: true });
       renderList(); return { valid: false };
     }
@@ -485,7 +506,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     setMessage(draft.valid ? (draft.baseId ? "変更をプレビュー中です。" : "配置できる場所です。") : `配置できません：${draft.placementHint}`, { coveredByHint: true });
     renderList(); return result;
   }
-  async function importFiles(files, { onSaved } = {}) {
+  async function importFiles(files, { onSaved, onProgress } = {}) {
     if (!requireAccess() || busy()) return false;
     const token = currentToken(), marker = {}; operation = marker; renderList(); let imported = 0;
     const upAxis = q("stl-up").value, units = q("stl-units").value;
@@ -495,19 +516,24 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
         if (ownAssets().length >= MAX_ASSETS) throw new Error("asset_limit");
         if (!/\.stl$/i.test(file.name)) throw new Error("STLファイルを選んでください.");
         if (file.size === 0) throw new Error("ファイルが空です。書き出したファイルを確認してください。");
-        if (file.size > STL_LIMITS.maxBytes) throw new Error("STL size limit");
-        let buffer = await file.arrayBuffer(); if (!accepts(token)) return false;
-        let name = file.name;
-        const source = parseSTLForImport(buffer);
-        if (source.triangles > STL_LIMITS.maxTriangles) {
-          const count = source.triangles.toLocaleString("ja-JP");
-          if (!window.confirm(`「${name}」は三角形が${count}枚あり、上限の20,000枚を超えています。\n細部の形が変わることがあります。元ファイルを変更せず、軽量版だけを教室に保存しますか？`)) {
+        const streaming = file.size > STL_LIMITS.maxBytes;
+        let name = file.name, buffer = streaming ? null : await file.arrayBuffer();
+        if (!accepts(token)) return false;
+        const source = streaming ? null : parseSTLForImport(buffer);
+        if (streaming || source.triangles > STL_LIMITS.maxTriangles) {
+          const detail = streaming ? "大きなファイルを端末で分割して読み込みます。" :
+            `三角形が${source.triangles.toLocaleString("ja-JP")}枚あります。`;
+          if (!window.confirm(`「${name}」\n${detail}教室で表示するため、20,000枚を超えると三角形を減らします。\n細部の形が変わることがあります。元ファイルを変更せず、軽量版だけを教室に保存しますか？`)) {
             throw new Error("軽量版の作成を取り消しました。このファイルは保存していません。");
           }
           setMessage("端末で三角形を減らしています…");
-          buffer = await reduceSTL(source, () => accepts(token));
+          const active = () => accepts(token);
+          buffer = streaming ? await convertLargeSTL(file, active, percent => {
+            const progress = `端末で読み込み・軽量化中… ${percent}%`;
+            setMessage(progress); onProgress?.(progress);
+          }) : await reduceSTL(source, active);
           if (!buffer || !accepts(token)) return false;
-          name = Array.from(name.slice(0, -4)).slice(0, 36).join("") + "-軽量.stl";
+          name = Array.from(name.slice(0, -4)).slice(0, 73).join("") + "-軽量.stl";
         }
         setMessage(`「${name}」をクラウドへ保存しています…`);
         const asset = await schoolClient.uploadAsset({ buffer, name, upAxis, units });
@@ -573,10 +599,8 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
       typingScaleFor = null; invalidScaleFor = null;
       for (let index = 0; index < 3; index++) {
         const value=scale[index]*scaleFactor, tolerance=4*Number.EPSILON;
-        // Clamp only floating-point overshoot of the documented bounds. Real
-        // out-of-range edits still fail validation rather than distorting shape.
-        scale[index]=value>100 && value<=100*(1+tolerance) ? 100 :
-          value<1e-6 && value>=1e-6*(1-tolerance) ? 1e-6 : value;
+        // Account for rounding at the minimum scale.
+        scale[index]=value<1e-6 && value>=1e-6*(1-tolerance) ? 1e-6 : value;
       }
     }
     return previewDraft({ rotation, scale, position });
@@ -670,6 +694,32 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     } catch (error) { if (accepts(token)) setMessage(`見た目を保存できませんでした：${explainError(error)}`); return false; }
     finally { if (operation === marker) operation = null; renderList(); onChange(); }
   }
+  async function locateObject(id) {
+    if (!requireAccess() || busy() || isXR()) return false;
+    const object = state.objects?.find(item => item.id === id);
+    if (!object) return false;
+    if (!remote.has(id)) {
+      const asset = state.assets?.find(a => a.id === object.assetId && a.ownerId === object.ownerId);
+      if (!validAsset(asset)) return false;
+      const token = currentToken(), key = objectKey(object), marker = {};
+      const {x,z} = getViewPosition();
+      operation = marker; visitTarget = id;
+      setMessage("一覧で選んだ作品を読み込んでいます…");
+      try {
+        const model = await ensureModel(asset, token);
+        if (!model || !accepts(token) || isXR()) return false;
+        const latest = state.objects?.find(item => item.id === id), point = getViewPosition();
+        if (!latest || objectKey(latest) !== key || Math.hypot(point.x-x,point.z-z) > .01) return false;
+        syncObjects();
+      } catch (error) {
+        if (accepts(token)) setMessage(explainError(error));
+        return false;
+      } finally {
+        if (operation === marker) { operation = null; visitTarget = null; scheduleSync(); }
+      }
+    }
+    return selectObject(id) && locateSelected();
+  }
   async function locateSelected() {
     const item = selectedItem();
     if (!requireAccess() || busy() || !item || item === draft || isXR()) return false;
@@ -739,7 +789,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
       clearTimeout(scaleValidationTimer);
       invalidScaleFor = draft;
       draft.valid = false;
-      setMessage("縮尺は0.000001〜100の数値を入力してください。", { coveredByHint: true });
+      setMessage("縮尺は0.000001以上の数値を入力してください。", { coveredByHint: true });
       renderList(); return;
     }
     invalidScaleFor = null;
@@ -770,7 +820,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   function applyScrub() {
     scrubFrame = null;
     if (!scrub || selectedItem() !== scrub.item || busy() || !canChange(scrub.item)) return;
-    const value = Math.max(1e-6, Math.min(100, scrub.startScale * 2 ** ((scrub.x - scrub.startX) / 100)));
+    const value = Math.max(1e-6, scrub.startScale * 2 ** ((scrub.x - scrub.startX) / 100));
     scaleInput.value = Number(value.toPrecision(7));
     previewScaleInput();
     scrub.item = selectedItem();
@@ -880,8 +930,8 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   q("workshop-close").onclick = () => dialog.close(); document.querySelector("#open-workshop").onclick = open;
   const unsubscribe = schoolClient?.subscribe(onState) ?? (() => {});
   onState(schoolClient?.getState() ?? {}); renderList();
-  return { group, open, importFiles, useAsset, selectObject, cycleOwnAsset, moveSelected, adjustSelected,
-    commitSelected, removeSelected, retrieveSelected, cancelDraft, retryAssets, paintSelected, locateSelected, describeSelected,
+  return { group, open, updateView, importFiles, useAsset, selectObject, cycleOwnAsset, moveSelected, adjustSelected,
+    commitSelected, removeSelected, retrieveSelected, cancelDraft, retryAssets, paintSelected, locateSelected, locateObject, describeSelected,
     // Rendering-only handle: avoid cloning the full classroom every frame.
     // Editing an existing placement is not holding a new inventory item.
     getAssetThumbnail, isPicking: () => picking,

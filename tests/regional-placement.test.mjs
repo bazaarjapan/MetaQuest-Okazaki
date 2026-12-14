@@ -27,7 +27,12 @@ test('multiple terrain tiles cover a footprint across a seam; holes still fail',
   const env={terrain:[left,right],obstacles:[],bounds:[990,990,1010,1010]};
   assert.equal(validatePlacement(c,env).valid,true);assert.equal(validatePlacement(c,env).position[1],15);
   assert.equal(validatePlacement(c,{...env,terrain:[left]}).valid,false);
-  assert.throws(()=>placementFootprint({...c,scale:[200,1,1]}));
+  const large={...c,scale:[200,1,200]};
+  assert.deepEqual(placementFootprint(large),[1000,1000,1200,1200]);
+  assert.equal(validatePlacement(large,env).valid,false,'keep the actual map boundary');
+  const region={terrain:createSurfaceIndex(plane(999,999,205)),obstacles:[],bounds:[990,990,1210,1210]};
+  assert.equal(validatePlacement(large,region).valid,true);
+  assert.throws(()=>placementFootprint({...c,scale:[1e308,1,1]}));
 });
 test('STL preview uses loaded ground through buildings while navigation still requires building data',()=>{
   const core={terrain:createSurfaceIndex(plane(0,0)),obstacles:[createSurfaceIndex(plane(0,0,1,27))],bounds:[0,0,2,2],terrainMeshes:[]};
