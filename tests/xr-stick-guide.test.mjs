@@ -51,7 +51,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.equal(state.input.right.connected, true);
   assert.ok(Math.abs(state.input.right.axes[1] + .5) < 1e-12);
   assert.ok(Math.abs(circles.at(-1)[1] - 42.5) < 1e-12, "up input shifts right dot upwards");
-  assert.ok(labels.includes("Bで再開"));
+  assert.ok(labels.includes("右スティックで移動"));
   const initialRedraws = state.redraws;
   guide.update({ visible: true, free: false, right: pad(0, -.591) }, 100);
   assert.equal(guide.getState().redraws, initialRedraws, "subpixel drift does not trigger a texture upload");
@@ -60,7 +60,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.ok(Math.abs(state.input.left.axes[0] + .5) < 1e-12);
   assert.equal(state.free, true);
   assert.equal(state.redraws, initialRedraws + 1);
-  assert.ok(!labels.includes("Bで再開"));
+  assert.ok(!labels.includes("右スティックで移動"));
   assert.ok(labels.includes("下で着地"));
   const movingRedraws = state.redraws;
   guide.update({ visible: true, free: true, right: pad(-1, 0) }, 120);
@@ -73,7 +73,7 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.deepEqual(guide.getState().input.right, { connected: false, axes: [0, 0] });
   guide.update({ visible: true, free: false, right: pad(0, 0) }, 301);
   assert.equal(guide.getState().redraws, movingRedraws + 1);
-  assert.ok(labels.includes("Bで再開"));
+  assert.ok(labels.includes("右スティックで移動"));
   guide.update({ visible: true, free: true, groundMode: "walk", right: pad(0, 0) }, 400);
   assert.ok(labels.includes("上で飛行へ"));
   assert.ok(labels.includes("地上を歩行中"));
@@ -81,5 +81,5 @@ test("live stick dots, pause hint, and redraws respond only to visible inputs", 
   assert.ok(labels.includes("地面を確認できません"));
   guide.update({ visible: true, free: false, movementHint: "スティックで再開", right: pad(0,0) }, 600);
   assert.ok(labels.includes("スティックで再開"));
-  assert.ok(!labels.includes("Bで再開"));
+  assert.ok(!labels.includes("右スティックで移動"));
 });

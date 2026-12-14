@@ -114,7 +114,7 @@ export function createXRStickGuide(THREE, camera, { documentTarget = globalThis.
     input = { left: sample(left), right: sample(right) };
     const walking = groundMode === "walk";
     const rightHint = input.right.connected ?
-      movementHint || (free ? groundMessage || (walking ? "地上を歩行中" : "") : "Bで再開") : "右コントローラーを確認";
+      movementHint || (free ? groundMessage || (walking ? "地上を歩行中" : "") : "右スティックで移動") : "右コントローラーを確認";
     const key = [free, walking, rightHint, ...[input.left, input.right].flatMap(({ connected, axes }) =>
       [connected, ...axes.map(axis => Math.round(axis * 20))])].join(":");
     if (!opening && (key === previousKey || time - lastDraw < refreshInterval)) return;

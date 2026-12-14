@@ -24,7 +24,7 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
     temp:new THREE.Vector3(), ...navigation, ...ground, stickAxes,updateFlight,resetFlight,flightConfig,
     xrGround:ground.createXRGroundState(), terrainOnlySample:()=>null,
     regionalPlacementEnvironment:Object.assign(()=>({error:"terrain unavailable"}),{sampleBuildingHeight:()=>null}),
-    vrWorkshop:{getState:()=>({picking:false})}, workshop:{group:{children:[]}},
+    vrWorkshop:{isPicking:()=>false}, workshop:{group:{children:[]}},
     trackedControllerSource:controller=>controller.visible?controller.source:null,
     setFree:value=>{state.free=value;navigation.cancelXRFlightStart(scope.xrFlightStart);resetFlight(scope.flight);},
     cancelExitHold:()=>{}, exitHold:{},updateExitHold:()=>({progress:0}),vrReturnButton:{update:()=>{}},
@@ -170,9 +170,11 @@ test("recovery hints reflect the required input and a held trigger cannot arm th
   f.step();
   assert.equal(f.scope.xrMovementHint(), "スティックで再開");
   f.scope.setFree(false);
-  assert.equal(f.scope.xrMovementHint(), "Bで再開");
+  assert.equal(f.scope.xrMovementHint(), "右スティックを離す");
+  f.step();
+  assert.equal(f.scope.xrMovementHint(), "右スティックで移動");
 });
-test("controller recovery never overrides a deliberate stop, visibility or head tracking loss", () => {
+test("a pause or tracking loss stays stopped until a fresh right stick command", () => {
   for (const cause of ["B", "hidden", "head", "invalid-pose", "stop"]) {
     const f = fixture();
     const right = f.sources[1].gamepad;
@@ -190,11 +192,61 @@ test("controller recovery never overrides a deliberate stop, visibility or head 
     if (cause === "stop") f.scope.setFree(false);
     f.controllers[0].visible = true;
     f.step(); f.step();
-    right.axes[3] = -1;
-    f.step(); f.step();
     assert.equal(f.state.free, false, cause);
     assert.equal(f.rig.position.length(), 0, cause);
+    right.axes[3] = -1;
+    f.step(); f.step();
+    assert.equal(f.state.free, true, cause);
+    assert.ok(f.rig.position.z < -.1, cause);
   }
+});
+test("Mode 2 right stick always restarts level travel in four directions, independent of pitch and a held left input", () => {
+  for (const pitch of [0, Math.PI/2, -Math.PI/2, .9]) {
+    for (const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const f=fixture(), [left,right]=f.sources.map(s=>s.gamepad);
+      f.rig.position.y=70;
+      const yaw=.8;
+      const pose=angle=>({...f.pose,orientation:new THREE.Quaternion().setFromEuler(new THREE.Euler(angle,yaw,0,"YXZ"))});
+      f.step(pose(0));
+      f.scope.setFree(false);
+      left.axes[3]=-1;
+      f.step(pose(pitch));
+      assert.equal(f.state.free,false);
+      right.axes[2]=x; right.axes[3]=y;
+      f.step(pose(pitch)); f.step(pose(pitch));
+      const {position:p}=f.rig;
+      assert.ok(p.x*(x*Math.cos(yaw)+y*Math.sin(yaw))+p.z*(y*Math.cos(yaw)-x*Math.sin(yaw))>.1);
+      assert.equal(p.y,70);
+      left.axes[3]=right.axes[2]=right.axes[3]=0;
+      f.step(pose(pitch));assert.equal(f.scope.flight.horizontalSpeed,0);
+      left.axes[3]=-1;f.step(pose(pitch));assert.ok(p.y>70);
+    }
+  }
+});
+test("held right input cannot drift through a stop, lost head pose or hidden session", () => {
+  for(const cause of ["stop","head","hidden","picking"]){
+    const f=fixture(),right=f.sources[1].gamepad;
+    right.axes[3]=-1;
+    if(cause==="stop")f.scope.setFree(false);
+    if(cause==="head")f.step(null);
+    if(cause==="hidden"){f.session.visibilityState="hidden";f.step();f.session.visibilityState="visible";}
+    if(cause==="picking"){f.scope.setFree(false);f.scope.vrWorkshop.isPicking=()=>true;}
+    f.step();f.step();
+    assert.equal(f.rig.position.length(),0,cause);
+    right.axes[3]=0;f.step();
+    right.axes[3]=-1;f.step();f.step();
+    if(cause==="picking")assert.equal(f.rig.position.length(),0,cause);
+    else assert.ok(f.rig.position.z<-.1,cause);
+  }
+});
+test("after a landing a held descent cannot block a fresh right stick walk", () => {
+  const f=fixture(),[left,right]=f.sources.map(s=>s.gamepad);
+  f.scope.terrainOnlySample=()=>15;
+  Object.assign(f.scope.xrGround,{mode:"walk",floor:15,waitingForNeutral:true});
+  f.rig.position.y=15;left.axes[3]=1;f.step();
+  right.axes[2]=1;f.step();f.step();
+  assert.equal(f.rig.position.y,15);
+  assert.ok(f.rig.position.x>.04);
 });
 test("actual XR loop records horizontal gaze while paused before resuming with vertical gaze", () => {
   const f=fixture();f.state.free=false;

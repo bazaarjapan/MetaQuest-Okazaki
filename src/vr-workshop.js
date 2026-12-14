@@ -79,7 +79,7 @@ export function createVRWorkshopControl({ workshop, client, onShadowChange = () 
       return false;
     } finally { pending = false; }
   }
-  return { snapshot, enabled, activate,
+  return { snapshot, enabled, activate, isPicking: () => picking,
     cancelPicking: () => { picking = false; },
     dispose: () => { disposed = true; picking = false; },
   };
@@ -199,7 +199,7 @@ export function createVRWorkshop(THREE, { camera, workshop, client, onShadowChan
       return action ? { action, distance: intersection.distance, point: intersection.point } : null;
     },
     activate: (action) => disposed || !group.visible ? Promise.resolve(false) : control.activate(action?.action ?? action),
-    cancelPicking: control.cancelPicking,
+    isPicking: control.isPicking, cancelPicking: control.cancelPicking,
     getState() {
       const state = control.snapshot();
       return { visible: group.visible, embedded, spatialVisible: Boolean(panel && group.visible), canEdit: state.allowed, picking: state.picking,

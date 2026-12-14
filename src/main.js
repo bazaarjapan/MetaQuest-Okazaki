@@ -38,7 +38,7 @@ import { createTouchControls } from "./touch-controls.js";
 import { createVRFieldPanel, fieldRegionMapRect } from "./vr-field-panel.js";
 import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.js";
 import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart,
-  pollXRFlightStart, pollXRStickRecovery, neutralXRGamepad, xrActionPressed, xrSticksCentered } from "./xr-navigation.js";
+  pollXRFlightStart, pollXRStickRecovery, pollXRPlaneStart, neutralXRGamepad, xrActionPressed, xrSticksCentered } from "./xr-navigation.js";
 import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
 import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
@@ -842,7 +842,7 @@ async function gatherAtWork(item, slot, count, stillValid) {
           setDesktopView(eye, center, { maxPolarAngle: Math.PI, firstPerson: true });
         }
         updateLabels("region");
-        notifyGather(`「${title}」の前に集合しました`, "集合 · Bで再開");
+        notifyGather(`「${title}」の前に集合しました`, "集合 · 右スティックで移動");
         return true;
       }
       await new Promise(resolve => setTimeout(resolve, 350));
@@ -1181,7 +1181,7 @@ function setFree(value, { preserveView = false } = {}) {
   if(!value)movementAudio.stop();
   if (value && (!state.ready || !activityAllowed)) value = false;
   if (value && !state.xr && (document.hidden || document.querySelector("dialog[open]"))) value = false;
-  if (state.xr && vrWorkshop?.getState().picking) value = false;
+  if (state.xr && vrWorkshop?.isPicking()) value = false;
   if (xrEntering && !state.xr) value = false;
   if (value) vrGuideOpen = false;
   cancelXRFlightStart(xrFlightStart);
@@ -1553,12 +1553,14 @@ function stopForControllerLoss() {
 function xrMovementHint() {
   if (gatherHint && !state.free) return gatherHint;
   if (!xrTracking.right) return "右コントローラーを確認";
+  if (vrWorkshop?.isPicking()) return "配置中";
   if (xrFlightStart.recovery === "ready") return "スティックで再開";
+  if (xrFlightStart.rightReady) return "右スティックで移動";
   if (xrFlightStart.pending || xrFlightStart.recovery) {
     return xrActionPressed(xrTracking.right.gamepad) || xrActionPressed(xrTracking.left?.gamepad)
       ? "ボタンを離す" : "スティックを離す";
   }
-  if (!state.free) return vrWorkshop?.getState().picking ? "配置中" : "Bで再開";
+  if (!state.free) return "右スティックを離す";
   if (xrGround.waitingForNeutral) return "着地 · スティックを離す";
   return "";
 }
@@ -1582,6 +1584,7 @@ function landInXR(x, z, now) {
   xrGround.mode = "walk";
   xrGround.floor = floor;
   xrGround.waitingForNeutral = true;
+  xrFlightStart.rightReady = false;
   showXRGroundMessage(xrGround, "着地 · スティックを離す", now);
   return true;
 }
@@ -1591,13 +1594,14 @@ function xrMove(dt, now, viewerTransform) {
   simulationSeconds += dt;
   if (xrGround.message && now >= xrGround.messageUntil) xrGround.message = "";
   if (session.visibilityState !== "visible") {
+    xrFlightStart.rightReady = false;
     if (state.free || xrFlightStart.pending || xrFlightStart.recovery) setFree(false);
     xrTracking.leftNeutral = false;
     cancelExitHold(exitHold); vrReturnButton.update({ progress: 0, hovered: false });
     syncButtons(session);
     return;
   }
-  if (xrExitPending || pendingXRView) { syncButtons(session); return; }
+  if (xrExitPending || pendingXRView) { xrFlightStart.rightReady = false; syncButtons(session); return; }
   const wasFree = state.free;
   const leftSource = [...session.inputSources].find((source) => source.handedness === "left" && source.gamepad);
   const action = updateExitHold(exitHold, { pressed: Boolean(leftSource?.gamepad.buttons[4]?.pressed),
@@ -1605,7 +1609,7 @@ function xrMove(dt, now, viewerTransform) {
   vrReturnButton.update({ progress: action.progress });
   if (action.toggleGuide) vrFieldPanel.toggleExpanded();
   if (action.exit) { returnTo2D(); return; }
-  if (!activityAllowed) return; // Always retain the emergency X-hold exit.
+  if (!activityAllowed) { xrFlightStart.rightReady = false; return; } // Always retain the emergency X-hold exit.
   // Tracking loss stops both hands. The tracked right controller can still
   // explicitly resume movement with B or a new stick gesture.
   const tracked = controllers.map(controller => trackedControllerSource(controller, session))
@@ -1632,13 +1636,14 @@ function xrMove(dt, now, viewerTransform) {
     setFree(true, { preserveView: true });
   }
   if (!poseReady || !right) {
+    xrFlightStart.rightReady = false;
     xrTracking.leftNeutral = false;
     if (state.free || (!poseReady && xrFlightStart.recovery)) setFree(false);
     syncButtons(session);
     resetFlight(flight); return;
   }
   // A held button on a newly tracked controller is not a fresh press.
-  if (rightAcquired) syncButtons(session);
+  if (rightAcquired) { xrFlightStart.rightReady = false; syncButtons(session); }
   if (left && !xrTracking.leftNeutral) xrTracking.leftNeutral = neutralXRGamepad(left.gamepad);
   if (left && xrTracking.leftNeutral && justPressed(left, 5)) goTo("east");
   if (justPressed(right, 5)) setFree(!state.free);
@@ -1646,7 +1651,16 @@ function xrMove(dt, now, viewerTransform) {
     const ids = Object.keys(viewpoints);
     goTo(ids[(ids.indexOf(state.current) + 1) % ids.length]);
   }
-  if (pollXRStickRecovery(xrFlightStart, left, right, leftChanged || rightAcquired)) {
+  const planeStart = pollXRPlaneStart(xrFlightStart, right, (!state.free || xrGround.waitingForNeutral) &&
+    state.ready && !vrWorkshop?.isPicking());
+  if (planeStart) {
+    // Ignore a held descent/turn until that hand is centred. The fresh right
+    // command must move horizontally even after landing or switching sights.
+    xrTracking.leftNeutral = Boolean(left && neutralXRGamepad(left.gamepad));
+    xrGround.waitingForNeutral = false;
+    xrGround.message = "";
+    if (!state.free) setFree(true, { preserveView: true });
+  } else if (pollXRStickRecovery(xrFlightStart, left, right, leftChanged || rightAcquired)) {
     setFree(true, { preserveView: true });
   }
   if (xrGround.waitingForNeutral) {
