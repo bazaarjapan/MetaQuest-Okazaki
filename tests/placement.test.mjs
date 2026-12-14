@@ -43,10 +43,17 @@ test("a tall inverted work can be saved and redisplayed at its computed height",
   assert.deepEqual(validateTransform(item).position,item.position);
   assert.equal(validatePlacement(item,context()).valid,true);
   assert.doesNotThrow(()=>placementFootprint(item));
-  for(const position of [[0,1e308,0],[0,Infinity,0],[26000,3,0]]) {
+  for(const position of [[1e308,0,0],[0,1e308,0],[0,Infinity,0],[0,0,NaN]]) {
     assert.equal(safeWorkshopTransform({...item,position}),false);
     assert.throws(()=>validateTransform({...item,position}));
+    assert.throws(()=>validateTransform({...item,position,placementMode:"free"}));
+    assert.equal(freePlacement({...item,position}).valid,false);
   }
+  const distant = {...item,position:[35000,3,-35000]};
+  assert.equal(safeWorkshopTransform(distant),true);
+  assert.throws(()=>validateTransform(distant));
+  assert.deepEqual(validateTransform({...distant,placementMode:"free"}).position,distant.position);
+  assert.equal(freePlacement(distant).valid,true);
 });
 test("sloped terrain ground contact follows actual bottom footprint", () => {
   const sloped = createSurfaceIndex(plane(-20, -20, 20, 20, (x, z) => 3 + x * .2 + z * .3));

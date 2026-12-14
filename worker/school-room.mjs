@@ -1,4 +1,4 @@
-import { freePlacement, validatePlacement, validPlacementOrigin } from "../src/placement.js";
+import { freePlacement, validatePlacement, validFreePlacementOrigin, validPlacementOrigin } from "../src/placement.js";
 import { LIMITS, SchoolError, fail, json, publicAvatar, sha256, validId } from "./school-common.mjs";
 import { all, assetPublic, authorizeRoomSession, first, getAsset, worldPublic } from "./school-store.mjs";
 import { readAssetModel } from "./school-assets.mjs";
@@ -34,7 +34,8 @@ export function validatePose(value) {
     ...(value.animation === undefined ? {} : { animation: value.animation }) };
 }
 export function validateTransform(value) {
-  if (!validPlacementOrigin(value.position)) fail(400, "invalid_position");
+  const validOrigin = value.placementMode === "free" ? validFreePlacementOrigin : validPlacementOrigin;
+  if (!validOrigin(value.position)) fail(400, "invalid_position");
   const scale = vector(value.scale, 0.000001, Infinity, "scale");
   if (!scale.every(v => Number.isFinite(Math.fround(v)))) fail(400, "invalid_scale");
   return {

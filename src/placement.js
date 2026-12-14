@@ -14,6 +14,11 @@ export function validPlacementOrigin(position) {
     Number.isFinite(v) && (axis === 1 ? Number.isFinite(Math.fround(v)) : Math.abs(v) <= 25000));
 }
 
+export function validFreePlacementOrigin(position) {
+  return Array.isArray(position) && position.length === 3 &&
+    position.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)));
+}
+
 function vector(value, name) {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) throw new Error(`Invalid ${name}`);
   return value;
@@ -243,7 +248,7 @@ export function terrainCoversBox(terrain, box) {
     {terrain,obstacles:[],bounds:[x0-.01,z0-.01,x1+.01,z1+.01]}).valid;
 }
 
-function validatedCandidate(candidate) {
+function validatedCandidate(candidate, validOrigin = validPlacementOrigin) {
   const source = candidate?.positions;
   if (!(source instanceof Float32Array) || !source.length || source.length % 9 || source.length > 20000 * 9) throw new Error("Invalid object triangles");
   for (const value of source) if (!Number.isFinite(value) || Math.abs(value) > 1e9) throw new Error("Invalid object coordinate");
@@ -254,7 +259,7 @@ function validatedCandidate(candidate) {
   }
   const position = vector(candidate.position, "position"), rotation = vector(candidate.rotation, "rotation"), scale = vector(candidate.scale, "scale");
   if (scale.some((value) => value < 1e-6 || !Number.isFinite(Math.fround(value)))) throw new Error("Scale must be at least 0.000001 and renderable");
-  if (!validPlacementOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
+  if (!validOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
   return { source, position, rotation, scale };
 }
 
@@ -262,7 +267,7 @@ function validatedCandidate(candidate) {
 // mesh so that snapshots, the radar and visits all describe the saved work.
 export function freePlacement(candidate) {
   try {
-    const { source, position, rotation, scale } = validatedCandidate(candidate);
+    const { source, position, rotation, scale } = validatedCandidate(candidate, validFreePlacementOrigin);
     const { bounds } = transformedPositions(source, rotation, scale, position, { worldY: position[1], boundsOnly: true });
     return { valid: true, position: [...position], bounds, error: null };
   } catch (error) {

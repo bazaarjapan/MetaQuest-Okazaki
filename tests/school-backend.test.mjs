@@ -364,13 +364,13 @@ test("students can place and move their STL onto occupied coordinates without te
     }));
     return peer.socket.messages.at(-1);
   }
-  const position = [20000,75,20000], idA = crypto.randomUUID(), idB = crypto.randomUUID();
+  const position = [35000,75,-35000], idA = crypto.randomUUID(), idB = crypto.randomUUID();
   assert.equal((await send(a,{type:"object.create",assetId:assetA.id,id:idA,position})).type,"ack");
   assert.equal((await send(b,{type:"object.create",assetId:assetB.id,id:idB,position})).type,"ack");
   const shared = observer.socket.messages.findLast(m => m.type==="objects").objects;
   assert.deepEqual(shared.map(o => o.position),[position,position]);
-  assert.deepEqual(shared[1].bounds,{min:[19999.5,75,19999.5],max:[20000.5,76,20000.5]});
-  const destination = [19000,900,-20500];
+  assert.deepEqual(shared[1].bounds,{min:[34999.5,75,-35000.5],max:[35000.5,76,-34999.5]});
+  const destination = [-45000,900,55000];
   assert.equal((await send(b,{type:"object.update",id:idA,position:destination})).error,"object_owner_required");
   assert.equal((await send(a,{type:"object.update",id:idA,position:destination,revision:1})).error,"stale_revision");
   assert.equal((await send(a,{type:"object.update",id:idA,position:destination})).type,"ack");
