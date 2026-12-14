@@ -247,6 +247,37 @@ test("unlocked flight mouse drag steers yaw/pitch without placing STL or retryin
   assert.equal(f.control.getState().wingFlight,true);f.control.dispose();
 });
 
+test("a follower claims a right drag even if only the release carries the final movement", () => {
+  let following = true, places = 0, context = { mode:"place", token:"draft" };
+  const f = fixture({ groundHeight: () => 100, getPointerContext: () => context,
+    onMovementInput: () => { following = false; }, onFlightClick: () => places++,
+    onPointerActivate: () => f.control.step(0, { enabled:true, following }) });
+  f.enable();
+  f.control.followAccountPose({ position:[85,20,-32], yaw:2.4, animation:"idle" });
+  const down = () => f.canvas.emit("pointerdown", { pointerType:"mouse", pointerId:7, button:2, clientX:100, clientY:100 });
+  const up = x => f.win.emit("pointerup", { pointerId:7, button:2, clientX:x, clientY:100 });
+  down(); up(100);
+  assert.equal(following, true);
+  assert.equal(places, 1);
+  down(); f.control.step(.016, { enabled:true, following }); up(230);
+  assert.equal(following, false);
+  assert.equal(places, 1);
+  close(f.control.getState().yaw, 2.14);
+  assert.deepEqual(f.control.getState().eye, [85,20,-32]);
+
+  down(); f.canvas.emit("pointermove", {pointerId:7, buttons:2, clientX:200, clientY:100}); up(230);
+  close(f.control.getState().yaw, 1.88);
+  for (const cancel of ["pointercancel", "lostpointercapture"]) {
+    down(); f.canvas.emit(cancel, { pointerId:7 }); up(230);
+    close(f.control.getState().yaw, 1.88);
+  }
+  down(); context = { mode:"blocked", token:"draft" }; up(230);
+  close(f.control.getState().yaw, 1.88);
+  context = { mode:"place", token:"draft" }; down(); context = { mode:"place", token:"changed" }; up(230);
+  close(f.control.getState().yaw, 1.88);
+  f.control.dispose();
+});
+
 test("right drag also works outside flight and clears on blur/modal/XR", () => {
   const f=fixture();f.enable();
   const down=()=>f.canvas.emit("pointerdown",{pointerType:"mouse",button:2,pointerId:1,clientX:10,clientY:10});

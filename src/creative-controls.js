@@ -311,33 +311,36 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     if(!active() || inputBlocked(event)) return;
     if (![event.clientX,event.clientY].every(Number.isFinite)) return;
     mouseDrag = {id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,dragged:false,
-      intent:"look",canPlace:context?.mode==="place",token:context?.token,targetId:context?.targetId,button:event.button};
+      intent:"look",canPlace:context?.mode==="place",token:context?.token,targetId:context?.targetId};
     // Right-button gestures produce contextmenu, not click. Do not swallow the next left click.
     suppressPointerClick = event.button===0;
     try { domElement.setPointerCapture?.(event.pointerId); } catch { /* Window-up fallback below. */ }
     // In capture phase: a steering gesture must not also place the held STL.
     event.preventDefault?.(); event.stopImmediatePropagation?.();
   }
+  function applyMouseDrag(x, y) {
+    if (!mouseDrag.dragged && Math.hypot(x - mouseDrag.startX, y - mouseDrag.startY) <= 5) return;
+    mouseDrag.dragged = true;
+    if (mouseDrag.intent === "look" && (x !== mouseDrag.x || y !== mouseDrag.y)) rotateMouse(x - mouseDrag.x, y - mouseDrag.y);
+    mouseDrag.x = x; mouseDrag.y = y;
+  }
+  function validMouseDrag(event, context) {
+    return active() && !locked() && !inputBlocked(event) && context?.mode !== "blocked" &&
+      context?.token === mouseDrag.token && [event.clientX, event.clientY].every(Number.isFinite);
+  }
   function flightMouseMove(event) {
     if (!mouseDrag || event.pointerId !== mouseDrag.id) return;
-    const context = getPointerContext(event);
-    if (!active() || context?.mode==="blocked" || context?.token!==mouseDrag.token || locked() || inputBlocked(event) || (event.buttons & (mouseDrag.button===2 ? 2 : 1)) === 0) { stopMouseDrag(); return; }
-    if (![event.clientX,event.clientY].every(Number.isFinite)) return;
-    if (!mouseDrag.dragged) {
-      if (Math.hypot(event.clientX-mouseDrag.startX,event.clientY-mouseDrag.startY) <= 5) return;
-      mouseDrag.dragged = true;
-    }
-    if(mouseDrag.intent!=="place") rotateMouse(event.clientX-mouseDrag.x,event.clientY-mouseDrag.y);
-    mouseDrag.x=event.clientX; mouseDrag.y=event.clientY; event.preventDefault?.();
+    if (!validMouseDrag(event, getPointerContext(event)) || !(event.buttons & 2)) { stopMouseDrag(); return; }
+    applyMouseDrag(event.clientX, event.clientY);
+    if (mouseDrag.dragged) event.preventDefault?.();
   }
   function flightMouseUp(event) {
     if (!mouseDrag || event.pointerId !== mouseDrag.id) return;
     const context = getPointerContext(event);
-    const click = !mouseDrag.dragged && event.button === 2 &&
-      [event.clientX,event.clientY].every(Number.isFinite) &&
-      Math.hypot(event.clientX-mouseDrag.startX,event.clientY-mouseDrag.startY) <= 5 &&
-      active() && !locked() && !inputBlocked(event) &&
-      mouseDrag.canPlace && context?.mode==="place" && context.token===mouseDrag.token;
+    const complete = event.button === 2 && validMouseDrag(event, context);
+    // The release can carry the last coordinates even if no move was delivered between frames.
+    if (complete) applyMouseDrag(event.clientX, event.clientY);
+    const click = complete && !mouseDrag.dragged && mouseDrag.canPlace && context?.mode === "place";
     const targetId = mouseDrag.targetId;
     stopMouseDrag({preserveClick:true});
     if (click) onFlightClick(event, targetId);
