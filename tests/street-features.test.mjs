@@ -76,6 +76,24 @@ test('monument labels fade, stay hidden while watched and reappear after looking
   labels.dispose();
  }
 });
+test('the first chance to read a nearby description has its own timer without flicker', t=>{
+ const previous=globalThis.document,ctx={clearRect(){},fillRect(){},fillText(){}};
+ globalThis.document={createElement:()=>({getContext:()=>ctx})};
+ t.after(()=>{globalThis.document=previous;});
+ const labels=createExhibitLabels(new THREE.Scene());
+ const objects=[-3,3].map(x=>({id:String(x),title:'展示',description:'初めて読む説明',position:[x,0,0],bounds:{min:[x-1,0,-1],max:[x+1,2,1]}}));
+ function read(time,x) {
+  labels.update({objects,position:{x,z:5},time});
+  return labels.getState().expanded;
+ }
+ assert.equal(read(0,-3),1);
+ assert.equal(read(5000,-3),0);
+ assert.equal(read(6000,3),1,'the second description was never displayed before');
+ assert.equal(read(11000,3),0);
+ assert.equal(read(11500,-.1),0);
+ assert.equal(read(12000,.1),0);
+ labels.dispose();
+});
 test('exhibit labels cap their projected width at close range and preserve the world size limit',()=>{
  for(const height of [320,720,1400])for(const fov of [35,60,90])for(const depth of [.05,1,4,20,100]){
   const camera=new THREE.PerspectiveCamera(fov,1,0.01,1000),projectionY=camera.projectionMatrix.elements[5];

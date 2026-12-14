@@ -38,7 +38,7 @@ export function createExhibitLabels(scene) {
           const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,depthWrite:false,toneMapped:false}));
           sprite.scale.set(6,1.5,1);sprite.name="exhibit-label";scene.add(sprite);
           entry={canvas,texture,sprite,anchor:new THREE.Vector3(),box:new THREE.Box3(),key:"",
-            shownAt:null,awaySince:null,near:false};labels.set(object.id,entry);
+            shownAt:null,awaySince:null,near:false,readDescription:false};labels.set(object.id,entry);
         }
         const title=exhibitTitle(object),author=object.authorName||"作品";
         const detailed=object.id===closest?.id&&Math.hypot(object.position[0]-position.x,object.position[2]-position.z)<18&&Boolean(object.description?.trim());
@@ -48,7 +48,7 @@ export function createExhibitLabels(scene) {
         // Give someone approaching from afar a chance to read the close-up
         // plate. Small steps at the 18m threshold must not restart its timer.
         if (!entry.near && entry.distance < 18) {
-          entry.near=true; entry.shownAt=null;
+          entry.near=true; entry.shownAt=null; entry.readDescription=false;
         } else if (entry.distance > 22) entry.near=false;
         const key=title+"\n"+author+'\n'+description.join('\n');
         if(key!==entry.key){
@@ -82,6 +82,11 @@ export function createExhibitLabels(scene) {
         }
         if (entry.awaySince!==null && time-entry.awaySince>=lookAwayDuration) entry.shownAt=null;
         entry.awaySince=null;
+        // The nearest work alone gets a description. Give it one reading
+        // window per approach even if its short label expired earlier.
+        if (detailed && !entry.readDescription) {
+          entry.readDescription=true; entry.shownAt=null;
+        }
         entry.shownAt ??= time;
         const remaining=labelDuration-(time-entry.shownAt);
         if (remaining<=0) { sprite.visible=false; continue; }
