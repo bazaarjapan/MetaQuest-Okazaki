@@ -73,7 +73,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   let state = schoolClient?.getState() ?? {}, selected = null, draft = null;
   let picking = false, operation = null, activeLoads = 0, message = "ログインして共同ワールドに参加すると作品を配置できます。";
   let syncScheduled = false, destroyed = false;
-  let locator = null, locatedId = null;
+  let locator = null, locatedId = null, visitTarget = null;
   let colorSelectionKey = "", exhibitSelectionKey = "";
   let typingScaleFor = null, invalidScaleFor = null;
   let scaleValidationTimer;
@@ -173,7 +173,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     clearLocator();
     clearDraft(); colorSelectionKey = ""; exhibitSelectionKey = "";
     for (const item of remote.values()) disposeMesh(item.mesh);
-    remote.clear(); selected = null; lastView = null; viewCheck = 0;
+    remote.clear(); selected = null; lastView = null; viewCheck = 0; visitTarget = null;
     for (const model of models.values()) model.geometry.dispose();
     models.clear();
     for (const task of loading.values()) task.resolve?.(null);
@@ -401,6 +401,13 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     const point = peers > PEER_TRIANGLES ? getViewPosition() : null;
     lastView = point && { x: point.x, z: point.z };
     const entries = point ? nearbyCreations(objects, userId, point, PEER_TRIANGLES) : objects;
+    // The roster lists the entire class. Keep an explicit navigation target
+    // addressable even before the viewer has moved into its neighbourhood.
+    if (point) {
+      for (const object of objects) {
+        if ((object.id === visitTarget || object.id === selected) && !entries.includes(object)) entries.push(object);
+      }
+    }
     const wanted = new Set(entries.map(o => o.assetId));
     for (const [id,task] of loading) {
       if (!task.started && !task.resolve && !wanted.has(id)) loading.delete(id);
@@ -687,6 +694,32 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     } catch (error) { if (accepts(token)) setMessage(`見た目を保存できませんでした：${explainError(error)}`); return false; }
     finally { if (operation === marker) operation = null; renderList(); onChange(); }
   }
+  async function locateObject(id) {
+    if (!requireAccess() || busy() || isXR()) return false;
+    const object = state.objects?.find(item => item.id === id);
+    if (!object) return false;
+    if (!remote.has(id)) {
+      const asset = state.assets?.find(a => a.id === object.assetId && a.ownerId === object.ownerId);
+      if (!validAsset(asset)) return false;
+      const token = currentToken(), key = objectKey(object), marker = {};
+      const {x,z} = getViewPosition();
+      operation = marker; visitTarget = id;
+      setMessage("一覧で選んだ作品を読み込んでいます…");
+      try {
+        const model = await ensureModel(asset, token);
+        if (!model || !accepts(token) || isXR()) return false;
+        const latest = state.objects?.find(item => item.id === id), point = getViewPosition();
+        if (!latest || objectKey(latest) !== key || Math.hypot(point.x-x,point.z-z) > .01) return false;
+        syncObjects();
+      } catch (error) {
+        if (accepts(token)) setMessage(explainError(error));
+        return false;
+      } finally {
+        if (operation === marker) { operation = null; visitTarget = null; scheduleSync(); }
+      }
+    }
+    return selectObject(id) && locateSelected();
+  }
   async function locateSelected() {
     const item = selectedItem();
     if (!requireAccess() || busy() || !item || item === draft || isXR()) return false;
@@ -898,7 +931,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   const unsubscribe = schoolClient?.subscribe(onState) ?? (() => {});
   onState(schoolClient?.getState() ?? {}); renderList();
   return { group, open, updateView, importFiles, useAsset, selectObject, cycleOwnAsset, moveSelected, adjustSelected,
-    commitSelected, removeSelected, retrieveSelected, cancelDraft, retryAssets, paintSelected, locateSelected, describeSelected,
+    commitSelected, removeSelected, retrieveSelected, cancelDraft, retryAssets, paintSelected, locateSelected, locateObject, describeSelected,
     // Rendering-only handle: avoid cloning the full classroom every frame.
     // Editing an existing placement is not holding a new inventory item.
     getAssetThumbnail, isPicking: () => picking,

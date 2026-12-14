@@ -430,7 +430,7 @@ function syncChatAvailability() {
 schoolUI = createSchoolUI({ client: schoolClient, button: $("#school-button"),
   getViewPosition: userPosition, getStation: () => stationPosition,
   onEditAvatar: () => { schoolUI.close(); $("#school-button").focus({ preventScroll: true }); avatarEditor.open(); },
-  onLocateObject: async id => workshop.selectObject(id) && await workshop.locateSelected(),
+  onLocateObject: id => workshop.locateObject(id),
   onBeforeOpen: () => {
     if (state.xr || xrEntering) return false;
     setFree(false); creative.clearInput({ release: true }); return true;
