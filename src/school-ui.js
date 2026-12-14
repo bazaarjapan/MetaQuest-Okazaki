@@ -29,6 +29,10 @@ const ERROR_TEXT = {
   other_teacher_world: "先生は自分が作成した教室のみ開けます。",
   teacher_required: "この操作はワールドを作成した先生だけができます。",
   object_not_found: "この作品はすでに回収されています。生徒一覧を確認してください。",
+  student_work_required: "生徒が配置した作品を選んでください。",
+  gather_members_changed: "参加人数が変わりました。対象人数を確認して、もう一度お試しください。",
+  gather_rate_limit: "続けて呼び出すときは5秒ほどお待ちください。",
+  gather_timeout: "呼び出し結果を確認できませんでした。教室の接続を確認してください。",
   object_owner_required: "この作品を操作する権限がありません。",
   stale_revision: "ほかの人の変更が先に保存されました。最新状態に更新したので、内容を確認してもう一度操作してください。",
   session_expired: "ログイン期限が切れました。生徒はID・パスワード、先生はGoogleでログインし直してください。",
@@ -138,13 +142,28 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
   const logout = command("ログアウト", () => perform(() => client.logout(), "ログアウトしました。操作を再開するにはログインしてください。"), "school-logout");
   logout.hidden = true; footer.append(logout);
   const quickLogout = document.querySelector("#school-quick-logout");
-  dialog.append(heading, body, footer); document.body.append(dialog);
+  const gatherReport = element("div", undefined, "school-gather-report");
+  gatherReport.id = "school-gather-report";
+  gatherReport.setAttribute("role", "status");
+  gatherReport.hidden = true;
+  dialog.append(heading, gatherReport, body, footer); document.body.append(dialog);
   const summary = document.querySelector("#school-summary");
   let state = client.getState(), renderKey = "", busy = false, googleGeneration = 0, preparingGoogle = 0;
   let googleHost = null, participantLabel = null, roomConnection = null;
   let issuedCredentials = [], credentialsOwner = null;
   let updateRoster = () => {};
   let loadRoster = async () => {};
+  let gatherError = "";
+  function updateGatherReport() {
+    const { gather } = state;
+    const work = gather && state.objects.find(item => item.id === gather.id);
+    if (state.user?.role !== "teacher" || state.connection !== "connected") gatherError = "";
+    gatherReport.hidden = state.user?.role !== "teacher" || !(gatherError || work);
+    if (gatherReport.hidden) return;
+    const text = gatherError || `「${exhibitTitle(work)}」へ呼び出し　移動確認 ${gather.arrived} / ${gather.count}人` +
+      `　未確認 ${gather.count - gather.arrived - gather.failed}人　移動できず ${gather.failed}人`;
+    if (gatherReport.textContent !== text) gatherReport.textContent = text;
+  }
   const inviteCode = parseSchoolInvite(globalThis.location?.href ?? "");
   function setStatus(text, error = false) { status.hidden = !text; if (status.textContent !== text) status.textContent = text; status.classList.toggle("is-error", error); }
   function updateMovementStatus() {
@@ -335,8 +354,8 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     const note = element("p", "数字4桁のパスワードは発行・再発行したときに表示されます。先頭の0も含めて控え、各生徒には本人の1行だけを渡してください。", "school-note");
     const roster = element("div"); roster.id = "student-roster-list";
     const filters = element("div", undefined, "student-roster-filters"); filters.hidden = true;
-    const search = inputField("名前・IDで生徒を検索", { type: "search", id: "student-roster-search" });
-    search.input.placeholder = "名前またはIDを入力";
+    const search = inputField("生徒・作品を検索", { type: "search", id: "student-roster-search" });
+    search.input.placeholder = "名前・ID・作品名を入力";
     const placedLabel = element("label", undefined, "student-roster-toggle"), placedOnly = element("input");
     placedOnly.type = "checkbox"; placedOnly.id = "student-roster-placed";
     placedLabel.append(placedOnly, element("span", "作品を配置している生徒だけ"));
@@ -344,7 +363,33 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     filters.append(search.label, placedLabel, countSummary);
     search.input.addEventListener("input", () => updateRoster());
     placedOnly.addEventListener("change", () => updateRoster());
-    let students = null, rosterKey = "";
+    let students = null, rosterKey = "", cancelConfirmation;
+    function gatherControls(work, student, online) {
+      const group = element("div", undefined, "gather-controls");
+      const confirmBox = element("div", undefined, "gather-confirm");
+      confirmBox.hidden = true;
+      const revision = state.revision;
+      const cancel = () => { confirmBox.hidden = true; show.hidden = false; cancelConfirmation = null; };
+      const show = command("全生徒を呼び出す", () => {
+        cancelConfirmation?.();
+        cancelConfirmation = cancel;
+        show.hidden = true; confirmBox.hidden = false; back.focus();
+      }, undefined, state.connection !== "connected" || !online);
+      show.className = "gather-action";
+      show.setAttribute("aria-label", `${exhibitTitle(work)}に全生徒を呼び出す`);
+      const back = command("キャンセル", () => { cancel(); show.focus(); });
+      const send = command(`${online}人を呼び出す`, () => perform(async () => {
+        cancel();
+        gatherError = "";
+        try { await client.gatherStudents(work.id, online, revision); }
+        catch (error) { gatherError = explainSchoolError(error); updateGatherReport(); }
+        show.focus();
+      }));
+      send.className = "gather-action";
+      confirmBox.append(element("p", `${student.name}さんの「${exhibitTitle(work)}」へ、接続中の生徒全員（${online}人）を移動します。先生は今の場所に残ります。`), back, send);
+      group.append(show, confirmBox);
+      return group;
+    }
     const issuePanel = element("details", undefined, "student-issuance"); issuePanel.id = "student-issue-panel";
     const showSecrets = result => {
       // Socket arrival may rerender the dialog during issuance. Keep this one
@@ -365,40 +410,51 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     updateRoster = () => {
       if (!students || !roster.isConnected) return;
       const query = search.input.value.trim().normalize("NFKC").toLocaleLowerCase("ja");
-      const key = JSON.stringify([state.world?.id, state.connection, state.objects, query, placedOnly.checked]);
+      const online = state.connection === "connected" ? state.participants.filter(p => p.role === "student").length : 0;
+      const key = JSON.stringify([state.world?.id, state.connection, state.revision, state.objects, online, query, placedOnly.checked]);
       if (key === rosterKey) return;
+      cancelConfirmation?.();
       rosterKey = key; roster.replaceChildren();
       const placedOwners = new Set(state.objects.map(item => item.ownerId));
-      const visible = students.filter(student => (!query || `${student.name} ${student.loginId}`.normalize("NFKC").toLocaleLowerCase("ja").includes(query)) &&
+      const matching = new Set(state.objects.filter(item => exhibitTitle(item).normalize("NFKC").toLocaleLowerCase("ja").includes(query)).map(item => item.ownerId));
+      const visible = students.filter(student => (!query || matching.has(student.id) || `${student.name} ${student.loginId}`.normalize("NFKC").toLocaleLowerCase("ja").includes(query)) &&
         (!placedOnly.checked || placedOwners.has(student.id)));
-      countSummary.textContent = `表示 ${visible.length} / ${students.length}人 · 発行済み ${students.length} / 30人 · 配置はリアルタイム更新`;
+      const owners = new Set(students.map(student => student.id));
+      const placed = state.objects.filter(work => owners.has(work.ownerId)).length;
+      countSummary.textContent = `表示 ${visible.length} / ${students.length}人 · 生徒の作品 ${placed}点 · 接続中の生徒 ${online}人`;
       if (!visible.length) roster.append(element("p", students.length ? "条件に合う生徒はいません。検索文字や絞り込みを変えてください。" : "まだ生徒IDを発行していません。", "school-note"));
       for (const student of visible) {
         const row = element("section", undefined, "student-placement-row");
         row.dataset.studentId = student.id;
-        row.append(element("h4", `${student.slot}. ${student.name} (${student.loginId})`), command("パスワード再発行", () => {
-          if (!confirm("この生徒に新しい4桁のパスワードを発行しますか？以前のパスワードは使えなくなります。ID・名前・作品は引き継がれます。")) return;
-          void perform(async () => showSecrets(await client.students("reset", { id: student.id })), "新しい4桁のパスワードを本人に渡してください。");
-        }));
+        const studentHeading = element("div", undefined, "student-work-heading");
         const objects = state.objects.filter(item => item.ownerId === student.id);
-        row.append(element("p", state.connection !== "connected" ? "再接続後に配置を確認できます。" :
-          objects.length ? `配置中 ${objects.length}点` : "配置中の作品はありません。", "school-note"));
+        studentHeading.append(element("h4", `${student.slot}. ${student.name} (${student.loginId})`),
+          element("span", state.connection !== "connected" ? "再接続後に配置を確認できます。" :
+            objects.length ? `配置中 ${objects.length}点` : "配置中の作品はありません。", "school-note"),
+          command("パスワード再発行", () => {
+            if (!confirm("この生徒に新しい4桁のパスワードを発行しますか？以前のパスワードは使えなくなります。ID・名前・作品は引き継がれます。")) return;
+            void perform(async () => showSecrets(await client.students("reset", { id: student.id })), "新しい4桁のパスワードを本人に渡してください。");
+          }));
+        row.append(studentHeading);
         for (const item of objects) {
           const card = element("div", undefined, "student-work");
           card.dataset.objectId = item.id;
           card.append(element("strong", exhibitTitle(item)),
             element("p", describeWorkLocation(item.position, getViewPosition(), getStation()), "school-note"));
           if (item.description) card.append(element("p", item.description, "school-note"));
-          card.append(command("📍 作品を見に行く", () => perform(async () => {
+          const actions = element("div", undefined, "student-work-actions");
+          actions.append(command("📍 作品を見に行く", () => perform(async () => {
             dialog.close();
             if (!await onLocateObject(item.id)) {
               await open(); setStatus("作品の地面を確認できませんでした。読み込み後にもう一度お試しください。", true);
             }
           }), undefined, state.connection !== "connected"));
-          card.append(command("生徒のホットバーへ戻す", () => perform(async () => {
+          actions.append(gatherControls(item, student, online));
+          actions.append(command("生徒のホットバーへ戻す", () => perform(async () => {
             await client.editObject("object.delete", { id: item.id });
           }, `「${exhibitTitle(item)}」の配置を解除しました。${student.name}のSTLはホットバーから再び使えます。`),
           undefined, state.connection !== "connected"));
+          card.append(actions);
           row.append(card);
         }
         roster.append(row);
@@ -419,7 +475,7 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
     participantLabel = element("p", undefined, "school-note"); participantLabel.id = "school-participants";
     roomConnection = element("p", undefined, "school-note"); roomConnection.id = "school-connection";
     const workNote = state.singleClassroom && state.user.role === "teacher"
-      ? "生徒の作品は「生徒一覧・作品の場所」から見に行ったり、生徒のホットバーに戻したりできます。"
+      ? "「生徒一覧・作品の場所」から作品を見に行ったり、接続中の全生徒を作品の周りに呼び出したりできます。"
       : "自分が読み込んだSTLを配置・変更できます。教室に置いた作品は、ほかの参加者にも見えます。";
     section.append(participantLabel, roomConnection, element("p", workNote, "school-note"));
     if(!state.singleClassroom){const actions = element("div", undefined, "school-actions");actions.append(command("教室を退出", () => client.leaveWorld(), "school-world-leave")); section.append(actions);}
@@ -483,6 +539,8 @@ export function createSchoolUI({ client, button, onBeforeOpen = () => {}, onEdit
       if (movementChanged) updateMovementStatus();
       return;
     }
+    updateGatherReport();
+    if (event === "gather") return;
     if(state.user) title.textContent=state.user.namePending?'ワールドで使う名前':state.user.role==='teacher'?'先生の管理画面':'自分のアカウント';
     if (!state.user && !state.singleClassroom) title.textContent = "教室にログイン";
     dialog.dataset.view = state.user ? "account" : "login";

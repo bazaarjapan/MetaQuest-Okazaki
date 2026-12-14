@@ -80,6 +80,7 @@ export function createSchoolClient(options = {}) {
     else resolve();
   }
   function clearRoom(code = "room_changed", keepWorld = false) {
+    state.gather = null;
     cancelMovementRecovery();
     roomEpoch++;
     if (heartbeat !== null) clearEvery(heartbeat);
@@ -294,6 +295,33 @@ export function createSchoolClient(options = {}) {
     try { live = new WebSocketImpl(address.href); } catch { scheduleReconnect(); return; }
     socket = live; state.connection = retry ? "reconnecting" : "connecting";
     const current = () => live === socket && activeRoom();
+    let latestGather = null;
+    async function receiveGather({ requestId, id, slot, count, revision, restoreCommit }) {
+      if (state.connection !== "connected" || state.user?.role !== "student" ||
+          typeof requestId !== "string" || !idPattern.test(requestId) || latestGather === requestId ||
+          !Number.isInteger(count) || count < 1 || count > 30 || !Number.isInteger(slot) || slot < 0 || slot >= count ||
+          restoreCommit !== state.restoreCommit) return;
+      latestGather = requestId;
+      const work = state.objects.find(item => item.id === id);
+      const snapshot = state.snapshotSeq, deadline = now() + 15000;
+      const active = () => current() && live.readyState === 1 && state.connection === "connected" &&
+        state.user?.role === "student" && state.snapshotSeq === snapshot && state.restoreCommit === restoreCommit;
+      // Ignore unrelated edits during terrain streaming. Never land at a work
+      // which was moved, recovered, or replaced while we waited.
+      const stillValid = () => active() && latestGather === requestId && now() < deadline &&
+        state.objects.some(item => item.id === id && item.assetId === work.assetId && item.ownerId === work.ownerId &&
+          JSON.stringify(item.bounds) === JSON.stringify(work.bounds));
+      let arrived = false;
+      try {
+        if (work && revision === state.revision && stillValid()) {
+          arrived = await options.onGather?.(clone(work), slot, count, stillValid) === true;
+        }
+      } catch { /* Report a failed move without losing the room connection. */ }
+      if (active()) {
+        try { live.send(JSON.stringify({ type: "gather.result", requestId, arrived })); }
+        catch { /* onclose handles a lost socket. */ }
+      }
+    }
     let retryRequested = false;
     function closeForRetry(reason) {
       retryRequested = true;
@@ -336,11 +364,22 @@ export function createSchoolClient(options = {}) {
         // Only a full live snapshot also adopts the camera (snapshotSeq). An
         // earlier HTTP read must not label an old camera pose with a new epoch.
         state.restoreCommit = value.restoreCommit;
+        state.gather = null;
+        latestGather = null;
         // A reconnect or restore adopts the camera again, even at identical coordinates.
         lastSentPose = null;
         state.snapshotSeq++;
         if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
         emit("room");
+      } else if (value.type === "gather") {
+        void receiveGather(value);
+      } else if (value.type === "gather.progress") {
+        const ticket = state.gather;
+        if (!ticket || ticket.requestId !== value.requestId || !Number.isInteger(value.arrived) ||
+            !Number.isInteger(value.failed) || value.arrived < ticket.arrived || value.failed < ticket.failed ||
+            value.arrived + value.failed > ticket.count) return;
+        state.gather = { ...ticket, arrived: value.arrived, failed: value.failed };
+        emit("gather");
       } else if (value.type === "chat") {
         const message = normalizeSchoolChatMessage(value.message);
         if (state.connection !== "connected" || state.user?.namePending || !message ||
@@ -406,6 +445,10 @@ export function createSchoolClient(options = {}) {
         }
       } else if (value.type === "ack" && pending.has(value.requestId)) {
         const item = pending.get(value.requestId); pending.delete(value.requestId); clearTimer(item.timer);
+        if (item.gather) {
+          state.gather = { id: value.id, requestId: value.requestId, count: value.count, arrived: 0, failed: value.failed };
+          emit("gather");
+        }
         if (Number.isSafeInteger(value.revision)) state.revision = Math.max(state.revision, value.revision);
         item.resolve(clone(value));
       } else if (value.type === "error") {
@@ -437,6 +480,7 @@ export function createSchoolClient(options = {}) {
     live.onclose = ({ code, reason }) => {
       if (!current()) return;
       socket = null;
+      state.gather = null;
       if (heartbeat !== null) clearEvery(heartbeat); heartbeat = null;
       if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
       for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError("connection_lost")); } pending.clear();
@@ -506,6 +550,20 @@ export function createSchoolClient(options = {}) {
     if (!idPattern.test(assetId)) throw new SchoolClientError("asset_not_found");
     const bytes = await request(`/api/worlds/${worldId}/assets/${assetId}`, { binary: true });
     assertEpoch(epoch, room, worldId); return bytes;
+  }
+  async function gatherStudents(id, count, revision) {
+    assertRoom();
+    if (state.user.role !== "teacher") throw new SchoolClientError("teacher_required");
+    if (!socket || socket.readyState !== 1 || state.connection !== "connected") throw new SchoolClientError("room_not_connected");
+    if (state.revision !== revision || !state.objects.some(work => work.id === id)) throw new SchoolClientError("stale_revision");
+    const requestId = crypto.randomUUID();
+    const message = { type: "gather", requestId, id, count, revision, restoreCommit: state.restoreCommit };
+    return new Promise((resolve, reject) => {
+      const timer = setTimer(() => { pending.delete(requestId); reject(new SchoolClientError("gather_timeout")); }, 10000);
+      pending.set(requestId, { resolve, reject, timer, gather: true });
+      try { socket.send(JSON.stringify(message)); }
+      catch { pending.delete(requestId); clearTimer(timer); reject(new SchoolClientError("connection_lost")); }
+    });
   }
   function editObject(type, data) {
     const worldId = assertRoom(), epoch = authEpoch, room = roomEpoch;
@@ -592,5 +650,5 @@ export function createSchoolClient(options = {}) {
   }
   function destroy() { clearRoom("client_closed"); listeners.clear(); punchListeners.clear(); chatListeners.clear(); authEpoch++; csrf = nonce = null; }
   return { init, subscribe, subscribePunch, subscribeChat, getState, prepareGoogleLogin, login, refreshSession, logout, createWorld, joinWorld, openWorld, leaveWorld,
-    loginStudent, enterClassroom, students, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, sendChat, punch, destroy };
+    loginStudent, enterClassroom, students, gatherStudents, updateAvatar, uploadAsset, downloadAsset, editObject, saveWorld, restoreWorld, sendPose, sendChat, punch, destroy };
 }

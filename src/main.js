@@ -27,7 +27,7 @@ import { createXRStickGuide } from "./xr-stick-guide.js";
 import { qualityProfile, readQuality, saveQuality } from "./quality.js";
 import { createRegionStreamer } from "./region-stream.js";
 import { createRegionalPlacementEnvironment } from "./placement-region.js";
-import { findWorkLanding } from "./workshop-landing.js";
+import { findWorkLanding, findGatherLanding } from "./workshop-landing.js";
 import {createNearField} from './near-field.js';
 import {createVectorStreets} from './vector-streets.js';
 import {createTerrainSampler} from './ground-sampler.js';
@@ -261,7 +261,7 @@ const xrFlightStart = createXRFlightStart(), xrViewOrientation = new THREE.Quate
 const xrTracking = { left: null, right: null, leftNeutral: false };
 const xrGround = createXRGroundState();
 let xrMoveYaw = 0;
-const schoolClient = createSchoolClient();
+const schoolClient = createSchoolClient({ onGather: gatherAtWork });
 let schoolState = schoolClient.getState();
 let schoolUI;
 let placementEnvironment = { terrain: null, obstacles: [], bounds: [-320, -381, 315, 372], terrainMeshes: [] };
@@ -789,6 +789,70 @@ function drawDesktopRegionMap() {
     regionManifest, userPosition(), stationPosition);
 }
 let locateStreamTarget = null;
+const gatherNotice = document.createElement("div");
+gatherNotice.id = "gather-notice";
+gatherNotice.setAttribute("role", "status");
+gatherNotice.hidden = true;
+viewport.append(gatherNotice);
+let gatherTimer, gatherHint = "";
+function notifyGather(text, hint) {
+  if (!activityAllowed) return;
+  clearTimeout(gatherTimer);
+  gatherHint = hint;
+  gatherNotice.textContent = text;
+  gatherNotice.hidden = state.xr;
+  gatherTimer = setTimeout(() => { gatherHint = ""; gatherNotice.hidden = true; }, 4500);
+}
+async function gatherAtWork(item, slot, count, stillValid) {
+  const xr = state.xr;
+  const available = () => stillValid() && !document.hidden && state.xr === xr && !xrEntering && !xrExitPending &&
+    (!xr || (renderer.xr.getSession()?.visibilityState === "visible" && !pendingXRView));
+  if (!available() || !activityAllowed || !state.ready || !item.bounds) return false;
+  const target = new THREE.Vector3(...item.position);
+  locateStreamTarget = target;
+  const title = item.title || item.name;
+  setFree(false);
+  vrWorkshop.cancelPicking();
+  workshop.interruptPicking();
+  notifyGather(`先生の呼び出し · 「${title}」へ移動します`, "先生の呼び出し");
+  const deadline = performance.now() + 12000;
+  try {
+    // Allow time for the notice and stream the destination before moving.
+    regionStreamer.update(target, quality.id, performance.now() + 500);
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    while (performance.now() < deadline && locateStreamTarget === target && available() && activityAllowed) {
+      const occupied = schoolState.objects.map(work => work.bounds);
+      const landing = findGatherLanding(item.bounds, slot, count, regionalPlacementEnvironment, occupied, terrainOnlySample);
+      if (landing) {
+        const [x, floor, z] = landing.feet;
+        const eye = new THREE.Vector3(x, floor + 1.675, z);
+        const center = new THREE.Vector3(...landing.center);
+        setFree(false);
+        vrWorkshop.cancelPicking();
+        workshop.interruptPicking();
+        adaptiveUi.close();
+        if (xr) {
+          teleport(eye, center);
+          rig.position.y = floor;
+          rig.updateMatrixWorld(true);
+          Object.assign(xrGround, { mode: "walk", floor, waitingForNeutral: true });
+          syncButtons(renderer.xr.getSession());
+          vrFieldPanel.setExpanded(false);
+        } else {
+          setDesktopView(eye, center, { maxPolarAngle: Math.PI, firstPerson: true });
+        }
+        updateLabels("region");
+        notifyGather(`「${title}」の前に集合しました`, "集合 · Bで再開");
+        return true;
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+    if (locateStreamTarget === target && activityAllowed) notifyGather("集合できませんでした。先生にもう一度呼び出してもらってください。", "集合できません");
+    return false;
+  } finally {
+    if (locateStreamTarget === target) locateStreamTarget = null;
+  }
+}
 async function locateWorkshopObject(item, stillValid = () => true) {
   if (state.xr || xrEntering || !schoolClient.getState().user) return false;
   const target = new THREE.Vector3(...item.position);
@@ -802,7 +866,7 @@ async function locateWorkshopObject(item, stillValid = () => true) {
   try {
     const deadline=performance.now()+15000;
     do {
-      if(!stillValid() || state.xr || xrEntering || document.hidden || state.free || userPosition().distanceTo(departure)>.01) return false;
+      if(locateStreamTarget!==target || !stillValid() || state.xr || xrEntering || document.hidden || state.free || userPosition().distanceTo(departure)>.01) return false;
       const occupied=workshop.group.children.filter(entry=>!entry.userData.isDraft).map(entry=>new THREE.Box3().setFromObject(entry));
       const feet=findWorkLanding(box,userPosition(),regionalPlacementEnvironment,occupied);
       if(feet) {
@@ -816,7 +880,7 @@ async function locateWorkshopObject(item, stillValid = () => true) {
       await new Promise(resolve=>setTimeout(resolve,300));
     } while(performance.now()<deadline);
     return false;
-  } finally { locateStreamTarget=null; }
+  } finally { if (locateStreamTarget===target) locateStreamTarget=null; }
 }
 function visitRegionPoint(x, z, { district = false } = {}) {
   if (!regionManifest || !Number.isFinite(x) || !Number.isFinite(z)) return;
@@ -1487,6 +1551,7 @@ function stopForControllerLoss() {
   if (canResume) xrFlightStart.recovery = "center";
 }
 function xrMovementHint() {
+  if (gatherHint && !state.free) return gatherHint;
   if (!xrTracking.right) return "右コントローラーを確認";
   if (xrFlightStart.recovery === "ready") return "スティックで再開";
   if (xrFlightStart.pending || xrFlightStart.recovery) {

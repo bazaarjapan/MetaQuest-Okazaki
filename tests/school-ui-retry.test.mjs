@@ -283,6 +283,32 @@ test("teacher roster reflects placed work, returns only its ID and refreshes on 
   h.ui.destroy();
 });
 
+test("a work search never filters gathering recipients and a teacher must confirm the count",async()=>{
+  const students=[{id:"a",name:"桜",slot:1,loginId:"s01"},{id:"b",name:"山",slot:2,loginId:"s02"}];
+  const initial={...guest,singleClassroom:true,configured:true,error:null,user:{id:"teacher",role:"teacher",name:"先生"},
+    world:{id:"room",name:"教室"},connection:"connected",revision:5,
+    participants:[{role:"teacher"},...students.map(s=>({...s,role:"student"}))],
+    objects:[{id:"a-work",ownerId:"a",title:"時計台",name:"a.stl",position:[0,0,0]}]};
+  const calls=[];
+  const h=harness(initial,async()=>initial,{students:async()=>({students}),gatherStudents:async(...args)=>calls.push(args)});
+  h.find("student-roster").click();await tick();
+  const query=h.find("student-roster-search");query.value="時計";query.listeners.get("input")();
+  assert.match(h.find("student-roster-count").textContent,/表示 1 \/ 2人.*作品 1点.*接続中の生徒 2人/);
+  const button=label=>h.find("student-roster-list").querySelectorAll("*").find(n=>n.textContent===label);
+  button("全生徒を呼び出す").click();
+  assert.equal(button("全生徒を呼び出す").hidden,true);
+  button("キャンセル").click();
+  assert.deepEqual(calls,[]);
+  button("全生徒を呼び出す").click();
+  button("2人を呼び出す").click(); await tick();
+  assert.deepEqual(calls,[["a-work",2,5]]);
+  h.emit({...initial,gather:{id:"a-work",count:2,arrived:1,failed:1}},"gather");
+  assert.match(h.find("school-gather-report").textContent,/時計台.*移動確認 1 \/ 2人.*移動できず 1人/);
+  h.emit({...initial,participants:[{role:"teacher"}]},"participants");
+  assert.equal(button("全生徒を呼び出す").disabled,true);
+  h.ui.destroy();
+});
+
 test("teacher roster filters names and IDs, keeps filters during updates, and handles empty results",async()=>{
   const initial={...guest,singleClassroom:true,configured:true,error:null,user:{id:"teacher",role:"teacher",name:"先生"},
     world:{id:"room",name:"教室"},connection:"connected",objects:[{id:"a-work",ownerId:"a",name:"a.stl",position:[0,0,0]}]};

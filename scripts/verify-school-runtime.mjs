@@ -284,6 +284,32 @@ try {
     assert.equal(teacherAttack.error, "object_owner_required");
     return { originalSTLHashVerified: true, actualPLATEAUGroundSnapped: true, simultaneousObjectRecipients: 31 };
   });
+  await check("only a teacher can gather 30 live students at a current student work", async () => {
+    const host = classroom[0].probe, peers = classroom.slice(1).map(item => item.probe);
+    const request = patch => ({ type: "gather", requestId: randomUUID(), id: object.id,
+      revision: 1, restoreCommit: poseRestoreCommit, count: 30, ...patch });
+    assert.equal((await peers[0].command(request(), "error")).error, "teacher_required");
+    for (const [patch, error] of [
+      [{ position: [1,2,3] }, "invalid_command"], [{ revision: 0 }, "stale_revision"],
+      [{ restoreCommit: randomUUID() }, "stale_revision"], [{ id: randomUUID() }, "object_not_found"],
+      [{ count: 29 }, "gather_members_changed"],
+    ]) assert.equal((await host.command(request(patch), "error")).error, error);
+    const gather = request(), ack = await host.command(gather);
+    assert.equal(ack.count, 30); assert.equal(ack.failed, 0);
+    const packets = await Promise.all(peers.map(peer => peer.wait(msg => msg.type === "gather", "student gathering")));
+    assert.ok(packets.every(p => p.requestId === gather.requestId && p.id === object.id && p.count === 30));
+    assert.equal(new Set(packets.map(p => p.slot)).size, 30);
+    assert.equal(host.messages.some(p => p.type === "gather"), false);
+    peers.forEach((peer, i) => peer.send({ type:"gather.result", requestId:gather.requestId, arrived:i !== 0 }));
+    peers[0].send({ type:"gather.result", requestId:gather.requestId, arrived:true });
+    await host.wait(p => p.type === "gather.progress" && p.arrived === 29 && p.failed === 1, "gather results");
+    assert.equal((await host.command(request(), "error")).error, "gather_rate_limit");
+    assert.ok(peers.every(p => !p.messages.some(m => m.type === "gather.progress")));
+    assert.equal(host.messages.filter(p => p.type === "gather.progress").length, 30);
+    const after = await expectJson(`/api/worlds/${world.id}/state`,teacher,null);
+    assert.equal(after.revision,1); assert.deepEqual(after.objects,[object]);
+    return { students:30, distinctSlots:30, studentCommandRejected:true, noWorldEdit:true };
+  });
   await check("teacher-only D1 checkpoint, restore and stale revision rejection", async () => {
     await expectError(`/api/worlds/${world.id}/save`, students[0], {}, 403, "teacher_required");
     await expectError(`/api/worlds/${world.id}/restore`, students[0], { snapshotId: randomUUID(), revision: 1 }, 403, "teacher_required");
