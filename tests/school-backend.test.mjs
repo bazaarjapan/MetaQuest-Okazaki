@@ -276,6 +276,11 @@ test("31 logical authenticated connections, 32nd identity refusal, room isolatio
   const second = await createWorld(s.db, teacher, { name: "別クラス" }, s.now());
   const other = await s.connect(second.id, teacher);
   assert.equal(other.room.sessions.size, 1); assert.equal(room.sessions.size, 31);
+  const anotherDevice = await createSession(s.db, students[0].id, s.now());
+  await s.connect(world.id, { ...students[0], token_hash: anotherDevice.hash });
+  assert.equal(room.sessions.size, 32);
+  assert.equal(room.participants().length, 31);
+  assert.equal(room.participants().find(account => account.id === students[0].id).connectionCount, 2);
   s.sqlite.close();
 });
 test("concurrent teacher world creation and pending asset reservations cannot overrun SQL quotas", async () => {
@@ -373,7 +378,11 @@ test("students can place and move their STL onto occupied coordinates without te
   const destination = [-45000,900,55000];
   assert.equal((await send(b,{type:"object.update",id:idA,position:destination})).error,"object_owner_required");
   assert.equal((await send(a,{type:"object.update",id:idA,position:destination,revision:1})).error,"stale_revision");
-  assert.equal((await send(a,{type:"object.update",id:idA,position:destination})).type,"ack");
+  const secondLogin = await createSession(s.db, alice.id, s.now());
+  const a2 = await s.connect(world.id, { ...alice, token_hash: secondLogin.hash });
+  assert.equal((await send(a2,{type:"object.update",id:idA,position:destination})).type,"ack");
+  assert.equal(a.socket.readyState, 1);
+  assert.deepEqual(a.socket.messages.findLast(m => m.type==="objects").objects.find(o => o.id===idA).position, destination);
   const saved = observer.socket.messages.findLast(m => m.type==="objects").objects.find(o=>o.id===idA);
   assert.deepEqual(saved.position,destination);
   assert.equal(terrainRequests,0);

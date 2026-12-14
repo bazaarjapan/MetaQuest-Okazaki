@@ -26,7 +26,7 @@ export function createActivityGate({ documentTarget = document, windowTarget = w
     if (!next) {
       const text = loadError ? `街を読み込めませんでした。${loadError}` : !state?.user ? "どちらの入り口から入りますか？" :
         state.user.namePending ? "最初にみんなに見える名前を決めてください。名前を保存してワールドに接続すると操作できます。" :
-        state.error === "connected_elsewhere" ? "同じアカウントが別のタブや端末で使用されています。アカウント画面で接続を確認できます。" :
+        state.error === "connected_elsewhere" ? "このブラウザーの接続は別のタブに切り替わりました。アカウント画面で接続を確認できます。" :
         state.connection === "reconnecting" ? "ログイン済みです。ワールドに再接続しています。" :
         state.connection === "offline" ? "ログイン済みです。アカウント画面からワールドに再接続してください。" :
         state.connection === "connected" ? "街の3Dデータを読み込んでいます。準備ができると操作できます。" :

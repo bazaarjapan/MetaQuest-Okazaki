@@ -235,7 +235,7 @@ try {
     const count = await db.prepare("SELECT COUNT(*) AS n FROM school_members WHERE world_id=?").bind(world.id).first();
     assert.equal(count.n, 31);
     // Administrative fixture only: public join cannot create this excess member.
-    // This probes the second, independent live-socket cap even with DB corruption.
+    // This probes the independent cap on distinct live accounts even with DB corruption.
     await db.prepare("INSERT INTO school_members(world_id,user_id,joined_at) VALUES(?,?,?)").bind(world.id, extra.id, Math.floor(Date.now() / 1000)).run();
     await rejectedSocket(world.id, extra, 409, "room_full");
     await db.prepare("DELETE FROM school_members WHERE world_id=? AND user_id=?").bind(world.id, extra.id).run();
@@ -354,7 +354,7 @@ try {
     classroom[1] = replacement; owner = replacement.probe;
     return { delayedOldEpochRejected: true, restoredPoseRetainedOnReconnect: true };
   });
-  await check("duplicate identity reconnect preserves avatar, owned object and latest unsaved live pose", async () => {
+  await check("reconnecting with the same session cookie preserves its avatar, owned object and latest unsaved pose", async () => {
     const previous = classroom[1].probe;
     await delay(120);
     const latestLive = [8,41,11];
@@ -447,7 +447,7 @@ try {
     await expectError(`/api/worlds/${world.id}/state`, victim, null, 401, "login_required");
     assert.equal((await expectJson(`/api/worlds/${world.id}/state`, teacher, null)).participants.length, 30);
   });
-  await check("single classroom: 30 numbered names, real login, live avatar editing and 34 sockets", async () => {
+  await check("single classroom: 30 numbered names and one shared avatar per account across 35 sockets", async () => {
     const issued = (await expectJson("/api/classroom/students", teacher, { count: 30 }, 201)).credentials;
     await expectError("/api/classroom/students", teacher, { count: 1 }, 409, "class_full");
     const shared = (await expectJson("/api/classroom/enter", teacher, {})).world;
@@ -487,7 +487,7 @@ try {
     await connections[4].probe.command({type:"object.create",requestId:randomUUID(),revision:0,id:placedId,
       assetId:ownedAsset.id,position:[empty.position[0],999,empty.position[2]],rotation:[.3,.5,.2],scale:[.5,.5,.5]});
     const persisted=(await expectJson(`/api/worlds/${shared.id}/state`,logins[0],null)).objects.find(o=>o.id===placedId);
-    await expectJson("/api/auth/logout",logins[0],{});
+    const firstDevice = logins[0];
     const challengeResponse=await fetchApi("/api/session"),challenge=await challengeResponse.json();
     const relogin=await fetchApi("/api/auth/student",null,{...issued[0],csrf:challenge.csrf},
       {headers:{Cookie:challengeResponse.headers.get("Set-Cookie").split(";")[0]}});
@@ -497,6 +497,37 @@ try {
     logins[0]={id:result.user.id,csrf:result.csrf,cookie:relogin.headers.getSetCookie().find(v=>v.startsWith("__Host-school-session=")).split(";")[0]};
     await expectJson("/api/classroom/enter",logins[0],{});
     const resumed=await connect(shared.id,logins[0]);connections.push(resumed);
+    const devices = [connections[4], resumed];
+    assert.ok(devices.every(device => device.initial.selfParticipantId === firstDevice.id && device.initial.selfConnectionId));
+    assert.notEqual(devices[0].initial.selfConnectionId, devices[1].initial.selfConnectionId);
+    assert.equal(resumed.initial.participants.filter(p => p.id === firstDevice.id).length, 1);
+    assert.equal(resumed.initial.participants.length, 34);
+    let poseVersion = resumed.initial.poseVersion;
+    // The first device already sent a pose before the second sign-in. A fast
+    // local runtime can finish that sign-in within the Worker's 100 ms limit.
+    await delay(125);
+    for (const [index, x] of [[0, 22], [1, 11]]) {
+      const sender = devices[index], sibling = devices[1 - index].probe;
+      const recipients = [sender.probe, observer, sibling];
+      const marks = recipients.map(probe => probe.messages.length);
+      sender.probe.send({ type: "pose", position: [x,44,66], yaw: x / 10, seq: 1, restoreCommit: null, poseVersion });
+      const expected = packet => packet.type === "pose" && packet.participant.id === firstDevice.id &&
+        packet.participant.position[0] === x && packet.participant.yaw === x / 10;
+      const pose = await sender.probe.wait(packet => expected(packet) || packet.type === "error" || packet.correction,
+        `pose response from device ${index + 1}`, marks[0]);
+      assert.ok(expected(pose), `Device ${index + 1} pose rejected (${pose.error ?? "correction"})`);
+      await Promise.all(recipients.slice(1).map((probe, i) => probe.wait(expected, "shared position and yaw", marks[i + 1])));
+      assert.equal(pose.sourceConnectionId, sender.initial.selfConnectionId);
+      assert.ok(pose.poseVersion > poseVersion);
+      poseVersion = pose.poseVersion;
+    }
+    await expectJson("/api/auth/logout",firstDevice,{});
+    player.close();
+    const active = await expectJson(`/api/worlds/${shared.id}/state`,logins[0],null);
+    assert.equal(active.participants.filter(p => p.id === firstDevice.id).length, 1);
+    assert.equal(active.selfConnectionId, resumed.initial.selfConnectionId);
+    assert.deepEqual(active.participants.find(p => p.id === firstDevice.id).position, [11,44,66]);
+    assert.equal(resumed.probe.closed, null);
     assert.deepEqual(resumed.initial.objects.find(o=>o.id===placedId),persisted);
     assert.deepEqual(resumed.initial.assets.find(a=>a.id===ownedAsset.id),ownedAsset);
     const restoredBytes=await fetchApi(`/api/worlds/${shared.id}/assets/${ownedAsset.id}`,logins[0]);
@@ -509,8 +540,9 @@ try {
     assert.ok(reset.password !== issued[0].password, "Reset invalidates the previous password");
     await expectError(`/api/worlds/${shared.id}/state`,logins[0],null,401,"login_required");
     connections.forEach(({probe})=>probe.close());
-    return {realStudentPasswordLogins:31,realOpenSockets:34,teacherCheckpoint:true,resetRevokesSession:true,
-      crossRoleNameConflict:true,logoutReloginRetainsName:true,originalSTLHashRetained:true,placementTransformRetained:true,ownershipRetained:true};
+    return {realStudentPasswordLogins:31,peakOpenSockets:35,teacherCheckpoint:true,resetRevokesSession:true,
+      sharedAvatarAcrossDevices:true,logoutKeepsOtherDevice:true,crossRoleNameConflict:true,
+      independentLoginRetainsName:true,originalSTLHashRetained:true,placementTransformRetained:true,ownershipRetained:true};
   });
   assert.equal(outboundAttempts, 0, "Runtime gate must not attempt external network requests");
   report = { passed: true, runtime: "Miniflare/workerd with real loopback TCP WebSockets, SQLite D1, R2 and SQLite Durable Objects",

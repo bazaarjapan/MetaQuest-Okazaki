@@ -26,6 +26,7 @@ async function fixture(t) {
   const sqlite = new DatabaseSync(":memory:"); sqlite.exec(migration); t.after(() => sqlite.close());
   const control = { failLiveWrites: 0, failWorldWrites: 0, uncertainWorldWrite: false, puts: [], reads: 0 };
   const db = { prepare(sql) { return { bind(...args) {
+    assert.ok(args.length <= 100, "D1 bound parameter limit");
     const statement = sqlite.prepare(sql);
     const runSync = () => ({ success: true, meta: { changes: Number(statement.run(...args).changes) } });
     return { async first() { control.reads++; return statement.get(...args) ?? null; },
@@ -89,6 +90,7 @@ async function fixture(t) {
       sqlite.prepare("DELETE FROM school_sessions WHERE token_hash=?").run(person.hash);
       return user(person.sub.split("-").at(-1), person.role);
     },
+    async anotherSession(person) { return { ...person, hash: (await createSession(db, person.id, now())).hash }; },
     pose: (socket, pose, seq = 0, restoreCommit = room.poseRestoreCommit()) =>
       room.webSocketMessage(socket, JSON.stringify({ type: "pose", ...pose, seq, restoreCommit })),
     packet: (socket, value) => room.webSocketMessage(socket, JSON.stringify(value)),
@@ -103,6 +105,105 @@ async function fixture(t) {
 function assertPose(actual, expected) {
   assert.deepEqual(actual.position, expected.position); assert.equal(actual.yaw, expected.yaw);
 }
+
+test("two logins control one avatar, reject outdated peer movement and preserve their session boundaries", async t => {
+  const f = await fixture(t), secondLogin = await f.anotherSession(f.student);
+  const [a, b] = (await Promise.all([f.connect(), f.connect(secondLogin)])).map(entry => entry.socket);
+  const state = socket => socket.messages.findLast(packet => packet.type === "state");
+  const send = (socket, pose, seq, poseVersion) => f.pose(socket, { ...pose, poseVersion }, seq);
+  const aId = state(a).selfConnectionId, bId = state(b).selfConnectionId;
+  assert.notEqual(aId, bId);
+  assert.equal(f.room().participants()[0].connectionCount, 2);
+  for (const peer of [a,b]) {
+    assert.equal(peer.readyState, 1);
+    assert.equal(state(peer).selfParticipantId, f.student.id);
+    assert.equal(state(peer).participants.length, 1);
+    assert.ok(!JSON.stringify(peer.messages).includes(secondLogin.hash));
+  }
+  await Promise.all([send(a,currentPose,0,0), send(b,laterPose,0,0)]);
+  assert.equal(b.messages.at(-1).correction, true);
+  assert.equal(b.messages.at(-1).sourceConnectionId, aId);
+  assertPose(b.messages.at(-1).participant, currentPose);
+  assertPose(f.live().pose, currentPose);
+  f.advance(); await send(a,laterPose,1,0);
+  assert.equal(b.messages.at(-1).poseVersion, 2, "own packets may precede their echoes");
+  await send(b,checkpointPose,1,2);
+  assert.equal(a.messages.at(-1).sourceConnectionId, bId);
+  assert.equal(a.messages.at(-1).participant.poseVersion, 3);
+  assertPose(a.attachment.pose, checkpointPose);
+  await f.reload();
+  assert.equal(f.room().sessions.size, 2);
+  f.advance(); await send(a,laterPose,2,2);
+  assert.equal(a.messages.at(-1).correction, true, "foreign version survives hibernation");
+  await f.pose(a,currentPose,3);
+  assertPose(f.live().pose, checkpointPose, "legacy idle frames cannot undo shared movement");
+  const replacement = (await f.connect(secondLogin)).socket;
+  assert.equal(b.closeCode, 1000);
+  assert.equal(state(replacement).poseVersion, 3);
+  assertPose(poseOf(replacement), checkpointPose);
+  assert.equal(a.readyState, 1);
+  f.sqlite.prepare("DELETE FROM school_sessions WHERE token_hash=?").run(secondLogin.hash);
+  await f.room().alarm();
+  assert.equal(replacement.closeCode, 1008);
+  assert.equal(a.readyState, 1);
+  assert.equal(f.room().participants().length, 1);
+  assert.equal(f.room().participants()[0].connectionCount, 1);
+  await f.pose(a,laterPose,4);
+  assertPose(f.live().pose, laterPose, "an older single client can still move");
+});
+
+test("teacher restore resets the shared pose for each login and invalidates pre-restore commands", async t => {
+  const f = await fixture(t), a = (await f.connect()).socket;
+  const b = (await f.connect(await f.anotherSession(f.student))).socket;
+  const saved = await f.save();
+  await f.pose(b,{...currentPose,poseVersion:0});
+  assert.equal((await f.restore(saved.id)).status, 200);
+  for (const peer of [a,b]) {
+    const state = peer.messages.findLast(packet => packet.type === "state");
+    assert.equal(state.selfConnectionId, peer.attachment.connectionId);
+    assert.equal(state.poseVersion, 0);
+    assert.equal(state.participants.length, 1);
+    assertPose(poseOf(peer), checkpointPose);
+  }
+  await f.pose(a,{...laterPose,poseVersion:1},1,null);
+  assert.equal(a.messages.at(-1).error, "stale_pose_epoch");
+  f.advance(); await f.pose(a,{...laterPose,poseVersion:0},2);
+  assertPose(b.messages.at(-1).participant, laterPose);
+});
+
+test("more than 100 sessions stay under D1's bound parameter limit and expiry affects one device", async t => {
+  const f = await fixture(t);
+  const primary = (await f.connect()).socket;
+  for (let i = 0; i < 101; i++) await f.connect(await f.anotherSession(f.student));
+  assert.equal(f.room().participants()[0].connectionCount, 102);
+  f.sqlite.prepare("UPDATE school_sessions SET expires_at=0 WHERE token_hash=?").run(f.student.hash);
+  await f.room().alarm();
+  assert.equal(primary.closeCode, 1008);
+  assert.equal(f.room().participants()[0].connectionCount, 101);
+});
+
+test("teacher gather assigns one slot and reports one arrival for all devices of the same student", async t => {
+  const f = await fixture(t), a = (await f.connect()).socket;
+  const b = (await f.connect(await f.anotherSession(f.student))).socket;
+  const teacher = (await f.connect(f.teacher)).socket;
+  const otherTeacher = (await f.connect(await f.anotherSession(f.teacher))).socket;
+  const id = crypto.randomUUID(), requestId = crypto.randomUUID();
+  f.room().state.objects = [{ id, ownerId: f.student.id }];
+  const gather = { type:"gather", requestId, id, count:1, revision:0, restoreCommit:null };
+  await f.packet(teacher,gather);
+  assert.equal(teacher.messages.at(-1).type, "ack");
+  assert.equal(teacher.messages.at(-1).count, 1);
+  assert.deepEqual(a.messages.at(-1), b.messages.at(-1));
+  assert.equal(a.messages.at(-1).slot, 0);
+  await f.packet(otherTeacher,{...gather, requestId:crypto.randomUUID()});
+  assert.equal(otherTeacher.messages.at(-1).error, "gather_rate_limit");
+  await f.packet(a,{type:"gather.result",requestId,arrived:false});
+  assert.ok(!teacher.messages.some(packet => packet.type === "gather.progress"));
+  await f.packet(b,{type:"gather.result",requestId,arrived:true});
+  await f.packet(a,{type:"gather.result",requestId,arrived:true});
+  assert.deepEqual(teacher.messages.filter(packet => packet.type === "gather.progress"),
+    [{type:"gather.progress",requestId,arrived:1,failed:0}]);
+});
 
 test("punch selects the nearest live player in front and applies both cooldowns without writing world data", async t => {
   const f = await fixture(t), behind = await f.addStudent(2), farther = await f.addStudent(3);

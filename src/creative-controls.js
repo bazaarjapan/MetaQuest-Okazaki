@@ -70,7 +70,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   domElement, getControls = () => null, avatar = null, constrainPosition = null,
   groundHeight = () => null, cameraGroundHeight = groundHeight, cameraObstacles = () => [], documentTarget = globalThis.document,
   windowTarget = globalThis.window, initialView = "back", now = () => globalThis.performance?.now?.() ?? Date.now(),
-  onChange = () => {}, onFlightClick = () => {}, getPointerContext = () => null,
+  onChange = () => {}, onMovementInput = () => {}, onFlightClick = () => {}, getPointerContext = () => null,
   onPointerActivate = () => {} } = {}) {
   if (!camera?.isCamera) throw new TypeError("Creative controls require a Three.js camera");
   const anchor = new THREE.Vector3();
@@ -185,6 +185,15 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     }
     updateAvatar();
   }
+  function followAccountPose(pose) {
+    anchor.fromArray(pose.position); anchor.y -= creativeConfig.eyeHeight;
+    yaw = pose.yaw;
+    verticalVelocity = 0;
+    if (!keys.has("KeyZ")) { wingFlight = false; wingSpeed = 0; }
+    animation = pose.animation ?? "idle";
+    moving = animation !== "idle";
+    renderView();
+  }
   function syncFromCamera({ firstPerson = false, preset = false } = {}) {
     if (disposed || xr || suspendedXR) return;
     sightseeing = preset;
@@ -235,6 +244,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     event.preventDefault?.();
     if (event.repeat || keys.has(event.code)) return;
     keys.add(event.code);
+    onMovementInput();
     if (event.code === "KeyX") { clearInput(); flying = true; notify(); return; }
     if (event.code === "KeyZ") {
       if (!wingFlight) { wingSpeed = wingConfig.launchSpeed; lastSpace = -Infinity; fastClimb = false; }
@@ -280,6 +290,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   }
   function rotateMouse(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x || y) onMovementInput();
     yaw -= Math.max(-1000, Math.min(1000, x)) * creativeConfig.mouseSensitivity;
     pitch = Math.max(-Math.PI * 0.49, Math.min(Math.PI * 0.49,
       pitch - Math.max(-1000, Math.min(1000, y)) * creativeConfig.mouseSensitivity));
@@ -300,33 +311,36 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     if(!active() || inputBlocked(event)) return;
     if (![event.clientX,event.clientY].every(Number.isFinite)) return;
     mouseDrag = {id:event.pointerId,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,dragged:false,
-      intent:"look",canPlace:context?.mode==="place",token:context?.token,targetId:context?.targetId,button:event.button};
+      intent:"look",canPlace:context?.mode==="place",token:context?.token,targetId:context?.targetId};
     // Right-button gestures produce contextmenu, not click. Do not swallow the next left click.
     suppressPointerClick = event.button===0;
     try { domElement.setPointerCapture?.(event.pointerId); } catch { /* Window-up fallback below. */ }
     // In capture phase: a steering gesture must not also place the held STL.
     event.preventDefault?.(); event.stopImmediatePropagation?.();
   }
+  function applyMouseDrag(x, y) {
+    if (!mouseDrag.dragged && Math.hypot(x - mouseDrag.startX, y - mouseDrag.startY) <= 5) return;
+    mouseDrag.dragged = true;
+    if (mouseDrag.intent === "look" && (x !== mouseDrag.x || y !== mouseDrag.y)) rotateMouse(x - mouseDrag.x, y - mouseDrag.y);
+    mouseDrag.x = x; mouseDrag.y = y;
+  }
+  function validMouseDrag(event, context) {
+    return active() && !locked() && !inputBlocked(event) && context?.mode !== "blocked" &&
+      context?.token === mouseDrag.token && [event.clientX, event.clientY].every(Number.isFinite);
+  }
   function flightMouseMove(event) {
     if (!mouseDrag || event.pointerId !== mouseDrag.id) return;
-    const context = getPointerContext(event);
-    if (!active() || context?.mode==="blocked" || context?.token!==mouseDrag.token || locked() || inputBlocked(event) || (event.buttons & (mouseDrag.button===2 ? 2 : 1)) === 0) { stopMouseDrag(); return; }
-    if (![event.clientX,event.clientY].every(Number.isFinite)) return;
-    if (!mouseDrag.dragged) {
-      if (Math.hypot(event.clientX-mouseDrag.startX,event.clientY-mouseDrag.startY) <= 5) return;
-      mouseDrag.dragged = true;
-    }
-    if(mouseDrag.intent!=="place") rotateMouse(event.clientX-mouseDrag.x,event.clientY-mouseDrag.y);
-    mouseDrag.x=event.clientX; mouseDrag.y=event.clientY; event.preventDefault?.();
+    if (!validMouseDrag(event, getPointerContext(event)) || !(event.buttons & 2)) { stopMouseDrag(); return; }
+    applyMouseDrag(event.clientX, event.clientY);
+    if (mouseDrag.dragged) event.preventDefault?.();
   }
   function flightMouseUp(event) {
     if (!mouseDrag || event.pointerId !== mouseDrag.id) return;
     const context = getPointerContext(event);
-    const click = !mouseDrag.dragged && event.button === 2 &&
-      [event.clientX,event.clientY].every(Number.isFinite) &&
-      Math.hypot(event.clientX-mouseDrag.startX,event.clientY-mouseDrag.startY) <= 5 &&
-      active() && !locked() && !inputBlocked(event) &&
-      mouseDrag.canPlace && context?.mode==="place" && context.token===mouseDrag.token;
+    const complete = event.button === 2 && validMouseDrag(event, context);
+    // The release can carry the last coordinates even if no move was delivered between frames.
+    if (complete) applyMouseDrag(event.clientX, event.clientY);
+    const click = complete && !mouseDrag.dragged && mouseDrag.canPlace && context?.mode === "place";
     const targetId = mouseDrag.targetId;
     stopMouseDrag({preserveClick:true});
     if (click) onFlightClick(event, targetId);
@@ -347,6 +361,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     const before = [...touchPointers.values()], previous = touchPointers.get(event.pointerId);
     touchPointers.set(event.pointerId, [event.clientX, event.clientY]);
     if (touchPointers.size === 1) {
+      if (event.clientX !== previous[0] || event.clientY !== previous[1]) onMovementInput();
       yaw -= (event.clientX - previous[0]) * .005;
       pitch = Math.max(-Math.PI * .49, Math.min(Math.PI * .49, pitch - (event.clientY - previous[1]) * .005));
       roll = 0;
@@ -380,7 +395,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
       if (previousActive || keys.size || xr || blocked) clearInput({ release: true });
       // DEM may arrive after a teleport or while the menu is open. An upward
       // safety correction is not input and must not resume walking or flight.
-      if(options.grounding&&mode==='creative'&&!xr&&!suspendedXR) {
+      if(options.grounding&&!options.following&&mode==='creative'&&!xr&&!suspendedXR) {
         let floor;try{floor=groundHeight(anchor.x,anchor.z);}catch{}
         if(Number.isFinite(floor)&&typeof floor==='number'&&anchor.y<floor){anchor.y=floor;verticalVelocity=0;renderView();}
       }
@@ -396,6 +411,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     if (controls) controls.enabled = false;
     const duration = Number.isFinite(dt) ? Math.max(0, Math.min(maxMovementFrameSeconds, dt)) : 0;
     elapsed += duration;
+    if (options.following) { updateAvatar(); return; }
     // Keep gravity, landing and terrain sampling at the existing 50 ms limit.
     // Third-person camera collision and avatar drawing run once per display frame.
     const steps = Math.max(1, Math.ceil(duration / 0.05));
@@ -536,5 +552,5 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   listen(domElement, "click", requestPointer);
   adopt(worldView());
   return { setMode, step, handleKeyDown, handleKeyUp, handleMouseMove,
-    clearInput, cycleView, syncFromCamera, captureForXR, restoreAfterXR, getState, dispose };
+    clearInput, cycleView, followAccountPose, syncFromCamera, captureForXR, restoreAfterXR, getState, dispose };
 }

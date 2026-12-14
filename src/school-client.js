@@ -48,13 +48,13 @@ export function createSchoolClient(options = {}) {
   const clearTimer = options.clearTimeoutImpl ?? globalThis.clearTimeout;
   const setEvery = options.setIntervalImpl ?? globalThis.setInterval;
   const clearEvery = options.clearIntervalImpl ?? globalThis.clearInterval;
-  const state = { configured: false, user: null, world: null, worlds: [], assets: [], objects: [], participants: [], snapshots: [], revision: 0, restoreCommit: null, snapshotSeq: 0, connection: "guest", error: null, movementWarning: null, pendingSaves:0, saveError:false };
+  const state = { configured: false, user: null, world: null, worlds: [], assets: [], objects: [], participants: [], selfConnectionId: null, snapshots: [], revision: 0, restoreCommit: null, snapshotSeq: 0, connection: "guest", error: null, movementWarning: null, pendingSaves:0, saveError:false };
   const listeners = new Set(), punchListeners = new Set(), chatListeners = new Set(), pending = new Map();
   const readonlySnapshot = readonlySnapshotFactory();
   let csrf = null, nonce = null, clientId = null, authEpoch = 0, roomEpoch = 0;
   let socket = null, heartbeat = null, reconnectTimer = null, openingTimer = null, retry = 0;
   let poseSeq = 0, lastPoseAt = -Infinity, lastEditAt = -Infinity, lastFullStateRevision = -1, initialized = null, sessionRefresh = null;
-  let lastSentPose = null, lastPunchAt = -Infinity;
+  let lastSentPose = null, lastPunchAt = -Infinity, poseVersion = null;
   let pendingChat = null;
   let editTail = Promise.resolve();
   let metadataRefresh = null;
@@ -64,12 +64,12 @@ export function createSchoolClient(options = {}) {
     movementRecoveryTimer = null;
   }
   const getState = () => clone(state);
-  function emit(event = "state", participantId) {
+  function emit(event = "state", participantId, followPose = false) {
     // Share one immutable snapshot with all subscribers. Unchanged world/assets/
     // objects retain their cached readonly view, so30players' 8Hz pose traffic
     // does not repeatedly clone every STL object for every subscriber.
     const snapshot = readonlySnapshot({ ...state });
-    for (const listener of listeners) { try { listener(snapshot, event, participantId); } catch { /* One view must not disable the others. */ } }
+    for (const listener of listeners) { try { listener(snapshot, event, participantId, followPose); } catch { /* One view must not disable the others. */ } }
   }
   function settleChat(error) {
     if (!pendingChat) return;
@@ -97,7 +97,7 @@ export function createSchoolClient(options = {}) {
     editTail = Promise.resolve();
     state.pendingSaves=0;state.saveError=false;
     if (!keepWorld) { state.world = null; state.assets = []; state.objects = []; state.snapshots = []; state.revision = 0; }
-    state.restoreCommit = null; state.participants = []; state.movementWarning = null; state.connection = state.user ? "idle" : "guest";
+    state.restoreCommit = null; state.selfConnectionId = null; poseVersion = null; state.participants = []; state.movementWarning = null; state.connection = state.user ? "idle" : "guest";
   }
   function clearIdentity(code = "login_required") {
     authEpoch++; clearRoom(code ?? "signed_out"); csrf = nonce = null;
@@ -263,6 +263,14 @@ export function createSchoolClient(options = {}) {
     if (epoch !== authEpoch) throw new SchoolClientError("login_cancelled");
     return result;
   }
+  function acceptRoster(participants) {
+    state.participants = clone(participants);
+    const own = state.participants.find(p => p?.id === state.user?.id);
+    if (typeof own?.name === "string" && typeof own.color === "string") {
+      // A profile edited on another device belongs to this account too.
+      state.user = { ...state.user, name: own.name, color: own.color, design: own.design };
+    }
+  }
   function applySnapshot(value, includeParticipants = false) {
     if (!value.world || value.world.id !== state.world?.id || !Number.isSafeInteger(value.revision)) return;
     // Assets are immutable and have no deletion API; metadata can arrive in an
@@ -360,14 +368,17 @@ export function createSchoolClient(options = {}) {
         // their newer object revision, but still adopt this ordered live camera
         // snapshot. Compare full WS states with each other, not with HTTP reads.
         lastFullStateRevision = value.revision;
-        if (Array.isArray(value.participants)) state.participants = clone(value.participants);
+        state.selfConnectionId = value.selfConnectionId ?? null;
+        if (Array.isArray(value.participants)) acceptRoster(value.participants);
+        const own = state.participants.find(p => p?.id === state.user.id);
+        poseVersion = own?.poseVersion ?? null;
         // Only a full live snapshot also adopts the camera (snapshotSeq). An
         // earlier HTTP read must not label an old camera pose with a new epoch.
         state.restoreCommit = value.restoreCommit;
         state.gather = null;
         latestGather = null;
         // A reconnect or restore adopts the camera again, even at identical coordinates.
-        lastSentPose = null;
+        lastSentPose = state.selfConnectionId && own?.connectionCount > 1 ? { ...own, external: true } : null;
         state.snapshotSeq++;
         if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
         emit("room");
@@ -402,11 +413,18 @@ export function createSchoolClient(options = {}) {
         for (const listener of punchListeners) {
           try { listener(event); } catch { /* An animation must not interrupt the room connection. */ }
         }
-      } else if (value.type === "participants" && Array.isArray(value.participants)) { state.participants = clone(value.participants); emit("participants"); }
+      } else if (value.type === "participants" && Array.isArray(value.participants)) { acceptRoster(value.participants); emit("participants"); }
       else if (value.type === "pose" && value.participant?.id) {
         // Only our server-accepted movement proves recovery. Peer movement and
         // edit ACKs cannot confirm that this participant is no longer limited.
-        if (value.participant.id === state.user?.id && state.movementWarning && movementRecoveryTimer === null) {
+        const own = value.participant.id === state.user?.id;
+        const shared = own && Boolean(state.selfConnectionId);
+        const version = value.participant.poseVersion;
+        if (shared && (!Number.isSafeInteger(version) || version < 0 || (poseVersion !== null && version < poseVersion))) return;
+        const follow = shared && (value.correction === true || value.sourceConnectionId !== state.selfConnectionId);
+        if (shared) poseVersion = version;
+        if (follow) lastSentPose = { ...value.participant, external: true };
+        if (own && !follow && state.movementWarning && movementRecoveryTimer === null) {
           // A short quiet period keeps alternating accepted/rejected bursts
           // from flashing and repeatedly announcing the same warning.
           movementRecoveryTimer = setTimer(() => {
@@ -417,13 +435,17 @@ export function createSchoolClient(options = {}) {
         const index = state.participants.findIndex((item) => item.id === value.participant.id);
         const participants = [...state.participants];
         if (index >= 0) {
-          const design = participants[index].design;
-          participants[index] = design && !Object.hasOwn(value.participant, "design")
-            ? { ...value.participant, design } : value.participant;
+          // Pose packets omit roster-only data, including the shared avatar design.
+          const { design, connectionCount } = participants[index];
+          participants[index] = {
+            ...(design && { design }),
+            ...(connectionCount != null && { connectionCount }),
+            ...value.participant,
+          };
         }
         else participants.push(value.participant);
         state.participants = participants;
-        emit("pose", value.participant.id);
+        emit("pose", value.participant.id, follow);
       } else if (value.type === "objects" && Array.isArray(value.objects) && Number.isSafeInteger(value.revision) && value.revision >= state.revision) {
         state.objects = clone(value.objects); state.revision = value.revision; emit("objects");
         // A peer's new placement can arrive before that STL's metadata is in
@@ -485,7 +507,7 @@ export function createSchoolClient(options = {}) {
       if (openingTimer !== null) clearTimer(openingTimer); openingTimer = null;
       for (const item of pending.values()) { clearTimer(item.timer); item.reject(new SchoolClientError("connection_lost")); } pending.clear();
       settleChat("connection_lost");
-      cancelMovementRecovery(); state.participants = []; state.movementWarning = null;
+      cancelMovementRecovery(); state.selfConnectionId = null; poseVersion = null; state.participants = []; state.movementWarning = null;
       // The room may acknowledge a client timeout with a normal close.
       if (retryRequested && !(code === 1000 && reason === "connected in another tab")) { scheduleReconnect(); return; }
       if (code === 1000) { state.connection = "offline"; state.error = reason === "connected in another tab" ? "connected_elsewhere" : "connection_closed"; emit("connection"); return; }
@@ -608,13 +630,18 @@ export function createSchoolClient(options = {}) {
     const interval = poseSendIntervalMs(state.participants.length);
     const time = now();
     if (!state.user || !state.world || state.connection !== "connected" || !socket || socket.readyState !== 1 || time - lastPoseAt < interval) return false;
+    // Applying an external pose may round the camera transform or use a different local animation.
+    // Neither is a new movement command from this device.
+    if (lastSentPose?.external && Array.isArray(lastSentPose.position) && Array.isArray(position) && position.length === 3 &&
+        Math.abs(Math.atan2(Math.sin(yaw - lastSentPose.yaw), Math.cos(yaw - lastSentPose.yaw))) < 1e-6 &&
+        position.every((n, i) => Math.abs(n - lastSentPose.position[i]) < 1e-6)) return false;
     if (lastSentPose && yaw === lastSentPose.yaw && animation === lastSentPose.animation &&
         position?.length === 3 && position[0] === lastSentPose.position[0] &&
         position[1] === lastSentPose.position[1] && position[2] === lastSentPose.position[2]) return false;
     if (!Array.isArray(position) || position.length !== 3 || !position.every((n) => Number.isFinite(n) && Math.abs(n) <= 25000) || position[1] < -100 || position[1] > 1200 || !Number.isFinite(yaw) || Math.abs(yaw) > Math.PI * 100) return false;
     if (animation !== undefined && !["idle", "walk", "run", "glide", "boost"].includes(animation)) return false;
     const pose = { position: [...position], yaw, animation };
-    try { socket.send(JSON.stringify({ type: "pose", ...pose, seq: poseSeq++, restoreCommit: state.restoreCommit })); }
+    try { socket.send(JSON.stringify({ type: "pose", ...pose, seq: poseSeq++, restoreCommit: state.restoreCommit, poseVersion: poseVersion ?? undefined })); }
     catch { return false; }
     lastSentPose = pose;
     lastPoseAt = time;

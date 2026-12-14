@@ -9,6 +9,7 @@ import * as ground from "../src/xr-ground.js";
 
 // Exercise the actual main.js input/heading functions, not a duplicate model.
 const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+const takeControl = main.slice(main.indexOf("function takeMovementControl()"), main.indexOf("function followAccountPose("));
 const functions = main.slice(main.indexOf("function syncButtons(session)"), main.indexOf("function desktopMove(dt)"));
 function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}) {
   const sources = ["left","right"].map(handedness => ({handedness,gamepad:{axes:[0,0,0,0],buttons:Array.from({length:6},()=>({pressed:false}))}}));
@@ -18,7 +19,7 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
   const controllers = sources.map((source,i)=>({visible:i===0?leftVisible:rightVisible,source}));
   const visits = [];
   const scope = { THREE, state, controllers, rig, camera, activityAllowed:true, simulationSeconds:0, xrExitPending:false,
-    pendingXRView:null, xrMoveYaw:0, xrViewOrientation:new THREE.Quaternion(), xrPhysicalOrientation:new THREE.Quaternion(),
+    pendingXRView:null, followingAccountPose:false, followingXRHead:null, xrMoveYaw:0, xrViewOrientation:new THREE.Quaternion(), xrPhysicalOrientation:new THREE.Quaternion(),
     xrTracking:{left:null,right:null,leftNeutral:false},gatherHint:"",
     renderer:{xr:{getSession:()=>session}}, previousButtons:new Map(), flight:createFlightState(), xrFlightStart:navigation.createXRFlightStart(),
     temp:new THREE.Vector3(), ...navigation, ...ground, stickAxes,updateFlight,resetFlight,flightConfig,
@@ -30,12 +31,24 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
     cancelExitHold:()=>{}, exitHold:{},updateExitHold:()=>({progress:0}),vrReturnButton:{update:()=>{}},
     vrFieldPanel:{toggleExpanded:()=>{}}, returnTo2D:()=>{},goTo:(view)=>visits.push(view),viewpoints:{},constrainPosition:clampPosition
   };
-  vm.createContext(scope);vm.runInContext(functions,scope); scope.syncButtons(session);
+  vm.createContext(scope);vm.runInContext(takeControl + functions,scope); scope.syncButtons(session);
   const pose={orientation:{x:0,y:0,z:0,w:1},position:{x:0,y:1.6,z:0}};
   if(pending) navigation.armXRFlightStart(scope.xrFlightStart);
   scope.xrMove(.01,100,pose);
   return {scope,state,controllers,sources,session,rig,pose,visits,step:(value=pose,now=100)=>scope.xrMove(.01,now,value)};
 }
+test("a neutral Quest follows the shared position until its right stick moves", () => {
+  const f = fixture();
+  f.scope.followingAccountPose = true;
+  const start = f.rig.position.clone();
+  f.step();
+  assert.equal(f.scope.followingAccountPose, true);
+  assert.deepEqual(f.rig.position.toArray(), start.toArray());
+  f.sources[1].gamepad.axes[2] = 1;
+  f.step();
+  assert.equal(f.scope.followingAccountPose, false);
+  assert.ok(f.rig.position.distanceTo(start) > 0);
+});
 test("actual XR loop does not treat B held through tracking loss as a new resume press", () => {
   for (const loss of ["head","left-controller","right-controller","visibility","alignment"]) {
     const f=fixture(); f.sources[1].gamepad.axes[3]=-1;

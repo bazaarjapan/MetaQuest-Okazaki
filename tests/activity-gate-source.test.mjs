@@ -32,6 +32,7 @@ test('the first fresh W can restart an active 2D classroom after a safety pause'
   const source = await readFile(new URL('../src/main.js', import.meta.url), 'utf8');
   const handlersSource = source.slice(source.indexOf('const desktopDirections ='),
     source.indexOf('window.addEventListener("keyup"'));
+  const activation = source.match(/function activateCreativeInput\(\) \{[\s\S]*?^\}/m)[0];
   const handlers = [];
   const state = { ready: true, free: false, xr: false };
   let menuOpen = false, modalOpen = false, pulses = 0, mode = 'creative';
@@ -41,13 +42,13 @@ test('the first fresh W can restart an active 2D classroom after a safety pause'
   const keys = new Set();
   const context = vm.createContext({
     window: { addEventListener: (_, listener) => handlers.push(listener) },
-    state, document, xrEntering: false, activityAllowed: true, keys, blocksWorldKeyboard,
+    state, document, xrEntering: false, activityAllowed: true, followingAccountPose: true, keys, blocksWorldKeyboard,
     renderer: { domElement: canvas }, adaptiveUi: { getState: () => ({ open: menuOpen }) },
     workshop: { isPicking: () => false }, creative: { getState: () => ({ mode }),
-      step(dt, options) { assert.equal(dt, 0); assert.equal(options.enabled, true); pulses++; } },
+      step(dt, options) { assert.equal(dt, 0); assert.equal(options.enabled, true); assert.equal(options.following, true); pulses++; } },
     setFree(value, options) { assert.equal(options.preserveView, true); state.free = value; },
   });
-  vm.runInContext(handlersSource, context);
+  vm.runInContext(activation + handlersSource, context);
   const press = patch => {
     const event = { code: 'KeyW', target: document.activeElement,
       preventDefault() { this.defaultPrevented = true; }, ...patch };

@@ -57,6 +57,31 @@ test("world keyboard yields to IME, text entry and existing shortcut handlers", 
   f.control.dispose();
 });
 
+test("a shared pose moves the third-person player without changing view or pushing an idle PC to local terrain", () => {
+  let inputs = 0;
+  const f = fixture({ groundHeight: () => 100, onMovementInput: () => inputs++ });
+  f.enable();
+  const view = f.control.getState().viewMode;
+  f.control.followAccountPose({ position:[85,20,-32], yaw:1.2, animation:"walk" });
+  f.control.step(.1, { enabled:true, grounding:true, following:true });
+  // Pointer activation enables input immediately before the next frame, even below local terrain.
+  f.control.step(0, { enabled:true, blocked:false, xr:false, following:true });
+  let moved = f.control.getState();
+  assert.deepEqual(moved.eye, [85,20,-32]);
+  assert.equal(moved.yaw, 1.2);
+  assert.equal(moved.viewMode, view);
+  assert.equal(inputs, 0);
+  f.key("KeyW");
+  assert.equal(inputs, 1);
+  f.control.followAccountPose({ position:[90,105,-32], yaw:0, animation:"walk" });
+  assert.ok(f.control.getState().pressedKeys.includes("KeyW"));
+  f.control.step(.1, { enabled:true });
+  moved = f.control.getState();
+  assert.equal(moved.eye[0], 90);
+  assert.ok(moved.eye[2] < -32);
+  f.control.dispose();
+});
+
 test("creative WASD can use a key from a former button when the scene has taken focus", () => {
   const f = fixture(), button = { matches: selector => selector === "button" };
   f.enable();
@@ -220,6 +245,37 @@ test("unlocked flight mouse drag steers yaw/pitch without placing STL or retryin
   close(f.control.getState().yaw,yaw);
   assert.equal(f.doc.pointerLockElement,null);
   assert.equal(f.control.getState().wingFlight,true);f.control.dispose();
+});
+
+test("a follower claims a right drag even if only the release carries the final movement", () => {
+  let following = true, places = 0, context = { mode:"place", token:"draft" };
+  const f = fixture({ groundHeight: () => 100, getPointerContext: () => context,
+    onMovementInput: () => { following = false; }, onFlightClick: () => places++,
+    onPointerActivate: () => f.control.step(0, { enabled:true, following }) });
+  f.enable();
+  f.control.followAccountPose({ position:[85,20,-32], yaw:2.4, animation:"idle" });
+  const down = () => f.canvas.emit("pointerdown", { pointerType:"mouse", pointerId:7, button:2, clientX:100, clientY:100 });
+  const up = x => f.win.emit("pointerup", { pointerId:7, button:2, clientX:x, clientY:100 });
+  down(); up(100);
+  assert.equal(following, true);
+  assert.equal(places, 1);
+  down(); f.control.step(.016, { enabled:true, following }); up(230);
+  assert.equal(following, false);
+  assert.equal(places, 1);
+  close(f.control.getState().yaw, 2.14);
+  assert.deepEqual(f.control.getState().eye, [85,20,-32]);
+
+  down(); f.canvas.emit("pointermove", {pointerId:7, buttons:2, clientX:200, clientY:100}); up(230);
+  close(f.control.getState().yaw, 1.88);
+  for (const cancel of ["pointercancel", "lostpointercapture"]) {
+    down(); f.canvas.emit(cancel, { pointerId:7 }); up(230);
+    close(f.control.getState().yaw, 1.88);
+  }
+  down(); context = { mode:"blocked", token:"draft" }; up(230);
+  close(f.control.getState().yaw, 1.88);
+  context = { mode:"place", token:"draft" }; down(); context = { mode:"place", token:"changed" }; up(230);
+  close(f.control.getState().yaw, 1.88);
+  f.control.dispose();
 });
 
 test("right drag also works outside flight and clears on blur/modal/XR", () => {

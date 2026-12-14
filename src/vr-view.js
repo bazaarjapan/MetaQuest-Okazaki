@@ -34,6 +34,21 @@ export function captureXRView(rig, transform) {
   };
 }
 
+// Keep the same physical reference point throughout a peer's movement stream.
+// A checkpoint or XR entry always aligns the current head and starts a new reference.
+export function alignSharedXRView(rig, pendingView, previousHead, head) {
+  const origin = previousHead && (!pendingView || pendingView.fromAccountPeer) ? previousHead : head;
+  if (origin !== head) {
+    const distance = Math.hypot(head.position.x - origin.position.x, head.position.y - origin.position.y,
+      head.position.z - origin.position.z);
+    const a = origin.orientation, b = head.orientation;
+    const dot = Math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+    if (distance > .05 || dot < Math.cos(.08 / 2)) return null;
+  }
+  if (pendingView) alignRigToView(rig, pendingView, origin);
+  return origin;
+}
+
 // Correct yaw and translation only. Never rotate the physical world in pitch
 // or roll to force a previously saved head tilt onto a returning VR wearer.
 export function alignRigToView(rig, view, transform) {

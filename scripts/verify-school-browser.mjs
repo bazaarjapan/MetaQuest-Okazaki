@@ -56,6 +56,50 @@ async function cookie(session, person) {
     "--url", `${fixtures.origin}/`, "--path", "/", "--secure", "--httpOnly", "--sameSite", "Lax");
   await browser(session, "reload"); await wait(session, "window.__okazaki?.getState().ready && window.__okazaki.getState().school.user");
 }
+async function verifySecondDevice(accountSession, person, observer) {
+  await open(guest);
+  await cookie(guest, person);
+  await click(guest, "#login-gate button");
+  await click(guest, "#school-world-open");
+  await wait(guest, "window.__okazaki.getState().activityAllowed");
+  const first = (await state(accountSession)).school, second = (await state(guest)).school;
+  check(`${person.role} account opens on both devices`, first.connection === "connected" &&
+    first.user.id === person.id && second.user.id === person.id && second.world.id === first.world.id);
+  check(`${person.role} devices share one avatar`, [first, second].every(room =>
+    room.participants.filter(p => p.id === person.id).length === 1) && first.selfConnectionId && second.selfConnectionId &&
+    first.selfConnectionId !== second.selfConnectionId);
+  const sharedAvatar = `window.__okazaki.getState().presence.actors.filter(a=>a.id===${JSON.stringify(person.id)}).length===1`;
+  await wait(observer, sharedAvatar);
+  check(`third browser renders a single ${person.role} avatar`, (await state(observer)).presence.count === 1);
+  if (person.role === "student") {
+    await wait(guest, "window.__okazaki.getState().workshop.committed===2");
+    check("second student device can edit the same works", (await state(guest)).workshop.objects.every(o => o.editable));
+  }
+  await click(guest, "#school-close");
+  for (const [sender, receiver, view] of [[accountSession, guest, "west"], [guest, accountSession, "east"]]) {
+    const start = (await state(sender)).school.participants.find(p => p.id === person.id).poseVersion;
+    await click(sender, (await state(sender)).ui.mobile ? "[data-mobile-panel=observe]" : "#simple-menu");
+    await click(sender, `[data-view=${view}]`);
+    await wait(sender, `window.__okazaki.getState().school.participants.find(p=>p.id===${JSON.stringify(person.id)})?.poseVersion > ${start}`);
+    const source = (await state(sender)).school.participants.find(p => p.id === person.id);
+    const follows = `(()=>{const s=window.__okazaki.getState(), creative=s.creative.mode==="creative";
+      const position=creative?s.creative.eye:s.camera, [x,y,z,w]=s.cameraQuaternion;
+      const yaw=creative?s.creative.yaw:Math.atan2(2*(w*y+x*z),1-2*(x*x+y*y));
+      return Math.hypot(...position.map((n,i)=>n-${JSON.stringify(source.position)}[i])) < .25 &&
+        Math.abs(Math.atan2(Math.sin(yaw-${source.yaw}),Math.cos(yaw-${source.yaw}))) < .03;})()`;
+    await wait(receiver, follows);
+    await delay(1250);
+    check(`${person.role} ${view} movement reaches both devices and remains stable`,
+      await evaluate(sender, follows) && await evaluate(receiver, follows));
+  }
+  await click(guest, "#school-button");
+  await click(guest, "#school-logout");
+  await wait(guest, "!window.__okazaki.getState().school.user");
+  await wait(observer, sharedAvatar);
+  check(`logging out one ${person.role} device keeps its sibling active`, (await state(accountSession)).activityAllowed &&
+    (await state(observer)).presence.count === 1);
+  await browser(guest, "close");
+}
 async function browserScript(session, path) {
   const source = await readFile(path, "utf8");
   let rawResult;
@@ -167,7 +211,10 @@ try {
   await click(teacher, "#school-restore-confirm"); await wait(student, "window.__okazaki.getState().school.objects[0].position[0]==="+original[0].position[0]);
   check("teacher restore broadcasts checkpoint objects to student", JSON.stringify((await state(student)).school.objects.map(o=>({id:o.id,position:o.position,rotation:o.rotation,scale:o.scale}))) === JSON.stringify(original));
   await browser(student, "screenshot", "test-results/school-browser-student.png");
-  await click(student, "#workshop-close"); await click(student, "#school-button"); await click(student, "#school-logout"); await wait(student, "!window.__okazaki.getState().school.user");
+  await click(student, "#workshop-close"); await click(teacher, "#school-close");
+  await verifySecondDevice(student, fixtures.studentRelogin, teacher);
+  await verifySecondDevice(teacher, fixtures.teacherRelogin, student);
+  await click(student, "#school-button"); await click(student, "#school-logout"); await wait(student, "!window.__okazaki.getState().school.user");
   check("logout stops shared activity and removes user meshes", !(await state(student)).workshop.canEdit && (await state(student)).workshop.committed===0 && (await state(student)).presence.count===0);
   check("normal8Hz poses never collide with20second heartbeat", (await state(teacher)).school.error !== "ping_rate_limit");
   for (const session of [teacher, student]) check(`${session}: no uncaught browser exceptions`, await browser(session, "errors") === "");

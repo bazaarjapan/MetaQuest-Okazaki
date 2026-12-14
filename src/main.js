@@ -40,7 +40,7 @@ import { createExitHold, updateExitHold, cancelExitHold } from "./xr-exit-hold.j
 import { horizontalViewAxes, createXRFlightStart, armXRFlightStart, cancelXRFlightStart,
   pollXRFlightStart, pollXRStickRecovery, pollXRPlaneStart, neutralXRGamepad, xrActionPressed, xrSticksCentered } from "./xr-navigation.js";
 import { createXRGroundState, findXRLanding, findXRLevelContact, sampleXRFootHeight, sampleXRWalkHeight, showXRGroundMessage, xrWalkSpeed } from "./xr-ground.js";
-import { captureView, captureXRView, alignRigToView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
+import { captureView, captureXRView, alignRigToView, alignSharedXRView, resolveXRExitView, resolveXREntryView } from "./vr-view.js";
 import { createSurfaceIndex } from "./placement.js";
 import { createWorkshop } from "./workshop.js";
 import { blocksWorldKeyboard, createCreativeControls, constrainCreativeFeet, readControlMode, controlPreferenceKey, initialPCMovement, sampleGroundFootprint, isQuestBrowser } from "./creative-controls.js";
@@ -302,7 +302,7 @@ const hotbar = createHotbar({ workshop, preferenceStorage, getUser: () => school
         creative?.getState().mode !== "creative" || state.xr || xrEntering || creative.getState().suspendedXR ||
         document.hidden || workshop.isPicking() || adaptiveUi.getState().open || document.querySelector("dialog[open]")) return;
     if (!state.free) setFree(true);
-    creative.step(0, {enabled:true, blocked:false, xr:false});
+    activateCreativeInput();
   },
   isLooking: () => creative?.getState().mouseIntent === "look",
   isCreative: () => creative?.getState().mode === "creative" });
@@ -315,12 +315,23 @@ scene.add(ownAvatar.group);
 const heldSTL = createHeldSTL({ avatar: ownAvatar, camera });
 renderer.domElement.tabIndex = 0;
 let creative = null;
+function activateCreativeInput() {
+  creative.step(0, { enabled: state.free, blocked: false, xr: false, following: followingAccountPose });
+}
+renderer.domElement.addEventListener("wheel", event => {
+  if (followingAccountPose && controls.enabled && controls.enableZoom && event.deltaY &&
+      creative?.getState().mode === "drone") takeMovementControl();
+}, { passive: true });
+renderer.domElement.addEventListener("pointermove", event => {
+  if (followingAccountPose && controls.enabled && creative?.getState().mode === "drone" &&
+      event.buttons && (event.movementX || event.movementY)) takeMovementControl();
+});
 renderer.domElement.addEventListener("pointerdown", () => {
   if (!activityAllowed || workshop.isPicking()) return;
   if (creative?.getState().mode === "creative" && !state.xr && !document.querySelector("dialog[open]")) {
     adaptiveUi.close(); renderer.domElement.focus();
     if (schoolClient.getState().singleClassroom) {
-      setFree(true); creative.step(0, { enabled: true, blocked: false, xr: false });
+      setFree(true); activateCreativeInput();
     }
   }
 });
@@ -356,13 +367,13 @@ creative = createCreativeControls(THREE, { camera, rig, domElement: renderer.dom
   getControls: () => controls, avatar: ownAvatar, groundHeight: (x,z)=>sampleGroundFootprint(terrainOnlySample,x,z),
   cameraGroundHeight:terrainOnlySample,
   cameraObstacles: () => [...city.children, ...regionStreamer.getCameraMeshes()],
-  onChange: () => syncAvatarViewButtons(),
+  onChange: () => syncAvatarViewButtons(), onMovementInput: takeMovementControl,
   onFlightClick: (event, targetId) => { void hotbar.place(event, targetId); },
   getPointerContext: (event, options) => hotbar.pointerContext(event, options),
   onPointerActivate: () => {
     if (!activityAllowed || state.xr || xrEntering || workshop.isPicking() || adaptiveUi.getState().open || document.querySelector("dialog[open]")) return;
     renderer.domElement.focus(); if (!state.free) setFree(true);
-    creative.step(0, {enabled:true,blocked:false,xr:false});
+    activateCreativeInput();
   },
   constrainPosition: (feet) => constrainCreativeFeet(feet, constrainPosition) });
 $("#control-mode").onchange = (event) => {
@@ -509,6 +520,37 @@ schoolClient.subscribePunch(({ actorId, targetId }) => {
   punchFeedbackTimer = setTimeout(hidePunchFeedback, 850);
 });
 let lastSchoolSnapshot = 0, restoredWorld = null;
+let followingAccountPose = false, followingXRHead = null;
+function takeMovementControl() {
+  followingAccountPose = false;
+  followingXRHead = null;
+}
+function followAccountPose(member) {
+  if (!state.ready || !Array.isArray(member?.position) || member.position.length !== 3 ||
+      !member.position.every(Number.isFinite) || !Number.isFinite(member.yaw)) return;
+  followingAccountPose = true;
+  if (state.xr || xrEntering) {
+    pendingXRView = { fromAccountPeer: true, position: [...member.position], quaternion: new THREE.Quaternion()
+      .setFromEuler(new THREE.Euler(0, member.yaw, 0, "YXZ")).toArray() };
+    return;
+  }
+  if (creative.getState().mode === "creative") {
+    creative.followAccountPose(member);
+  } else {
+    // Drain the previous local orbit gesture before adopting the shared position.
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    const rotation = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ");
+    rotation.y = member.yaw;
+    const distance = camera.position.distanceTo(controls.target);
+    camera.position.fromArray(member.position);
+    controls.target.set(0, 0, -distance).applyEuler(rotation).add(camera.position);
+    controls.update();
+    controls.enableDamping = damping;
+    camera.updateMatrixWorld(true);
+  }
+}
 function syncActivityGate() {
   const previous = activityAllowed;
   activityAllowed = activityGate.update(schoolState,state.ready);
@@ -534,11 +576,18 @@ function adoptSchoolPose() {
   // camera would move the player backwards by the third-person offset.
   if (!state.xr) restoreDesktopView(view);
   restoredWorld = schoolState.world.id;
+  followingAccountPose = Boolean(schoolState.selfConnectionId && member.connectionCount > 1);
+  followingXRHead = null;
 }
-schoolClient.subscribe((next, event) => {
+schoolClient.subscribe((next, event, participantId, followPose) => {
   const previous = schoolState;
   schoolState = next;
-  if (event === "pose") return;
+  if (event === "pose") {
+    if (followPose) followAccountPose(next.participants.find(p => p.id === participantId));
+    return;
+  }
+  if (event === "participants" && followingAccountPose &&
+      next.participants.find(p => p.id === next.user?.id)?.connectionCount === 1) takeMovementControl();
   if (previous.connection === "connected" && (next.connection !== "connected" ||
       previous.world?.id !== next.world?.id || previous.restoreCommit !== next.restoreCommit)) {
     ownAvatar.clearPunches(); movementAudio.stopPunch(); hidePunchFeedback();
@@ -1119,7 +1168,8 @@ function goTo(id, { preset = true } = {}) {
   if (v.region) regionStreamer.update(userPosition(), quality.id, performance.now() + 500);
   if (panel) drawPanel();
 }
-function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), maxPolarAngle = Math.PI * 0.485, firstPerson = false, preset = false } = {}) {
+function setDesktopView(position, target, { up = new THREE.Vector3(0, 1, 0), maxPolarAngle = Math.PI * 0.485, firstPerson = false, preset = false, local = true } = {}) {
+  if (local) takeMovementControl();
   // Recreate controls to discard stale orbit damping/pan and its cached up axis.
   controls.dispose();
   rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
@@ -1137,7 +1187,7 @@ function restoreDesktopView(view) {
   const orientation = new THREE.Quaternion().fromArray(view.quaternion);
   const target = position.clone().add(new THREE.Vector3(0, 0, -60).applyQuaternion(orientation));
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(orientation);
-  setDesktopView(position, target, { up, maxPolarAngle: Math.PI });
+  setDesktopView(position, target, { up, maxPolarAngle: Math.PI, local: false });
 }
 async function returnTo2D() {
   const session = renderer.xr.getSession();
@@ -1161,6 +1211,7 @@ async function returnTo2D() {
   }
 }
 function teleport(position, target) {
+  takeMovementControl();
   Object.assign(xrGround, createXRGroundState());
   const head = camera;
   head.getWorldPosition(temp);
@@ -1260,7 +1311,7 @@ window.addEventListener("keydown", event => {
   if (document.activeElement !== renderer.domElement) renderer.domElement.focus({ preventScroll: true });
   if (!state.free) setFree(true, { preserveView: true });
   if (creative.getState().mode === "creative") {
-    creative.step(0, { enabled: state.free, blocked: false, xr: false });
+    activateCreativeInput();
   }
 }, { capture: true });
 window.addEventListener("keydown", (e) => {
@@ -1332,6 +1383,7 @@ $("#enter-vr").onclick = async () => {
     syncChatAvailability();
     $("#control-mode").disabled = true;
     setFree(false);
+    followingXRHead = null;
     pendingXRView = resolveXREntryView(creative.getState().mode, hasVRResume,
       restoredWorld || viewpoints[state.current]?.region,
       () => creative.captureForXR(), () => captureView(camera));
@@ -1681,6 +1733,8 @@ function xrMove(dt, now, viewerTransform) {
   const viewer = rig.localToWorld(new THREE.Vector3(localHead.x, localHead.y, localHead.z));
   const leftStick = xrTracking.leftNeutral ? stickAxes(left.gamepad) : [0, 0];
   const rightStick = stickAxes(right.gamepad);
+  if (leftStick.some(Boolean) || rightStick.some(Boolean)) takeMovementControl();
+  if (followingAccountPose) { resetFlight(flight); return; }
   if (!(dt > 0)) { resetFlight(flight); return; }
   const movement = updateFlight(flight, {
     left: leftStick, right: rightStick,
@@ -1843,9 +1897,17 @@ renderer.setAnimationLoop((time, frame) => {
     if (state.xr) {
       creative.step(0, { xr: true, enabled: false });
       viewerPose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
-      if (pendingXRView) {
-        if (viewerPose) {
+      if (viewerPose) {
+        if (followingAccountPose) {
+          followingXRHead = alignSharedXRView(rig, pendingXRView, followingXRHead, viewerPose.transform);
+          if (!followingXRHead) {
+            pendingXRView = null;
+            takeMovementControl();
+          }
+        } else if (pendingXRView) {
           alignRigToView(rig, pendingXRView, viewerPose.transform);
+        }
+        if (pendingXRView) {
           Object.assign(xrGround, createXRGroundState());
           pendingXRView = null;
           xrMoveYaw = rig.rotation.y;
@@ -1855,11 +1917,17 @@ renderer.setAnimationLoop((time, frame) => {
     }
     else {
       const touch = touchControls.getState();
+      const touchAxes = touch.enabled && touch.activePointers > 0 ? touchControls.getAxes() : null;
+      if (followingAccountPose && state.free && (keys.size || creative.getState().pressedKeys.length ||
+          touchAxes?.left.some(Boolean) || touchAxes?.right.some(Boolean))) takeMovementControl();
       creative.step(dt, { enabled: activityAllowed && state.free, grounding: activityAllowed, xr: false,
-        touchAxes: touch.enabled && touch.activePointers > 0 ? touchControls.getAxes() : null,
+        following: followingAccountPose, touchAxes,
         blocked: !activityAllowed || Boolean(document.querySelector("dialog[open]")) || workshop.isPicking() ||
           adaptiveUi.getState().open });
-      if (activityAllowed && creative.getState().mode === "drone") { desktopMove(dt); controls.update(); }
+      if (activityAllowed && creative.getState().mode === "drone") {
+        if (!followingAccountPose) desktopMove(dt);
+        controls.update();
+      }
       const dir = camera.getWorldDirection(new THREE.Vector3());
       $("#north span").style.transform =
         `rotate(${Math.atan2(dir.x, -dir.z)}rad)`;
@@ -1926,7 +1994,7 @@ renderer.setAnimationLoop((time, frame) => {
       objects:schoolState.objects,participants:schoolState.connection==="connected"?schoolState.participants:[],
       userId:schoolState.user?.id,station:stationPosition,time,hidden:state.xr});
     adoptSchoolPose();
-    if (activityAllowed && schoolState.user && schoolState.world && schoolState.connection === "connected" &&
+    if (activityAllowed && !followingAccountPose && schoolState.user && schoolState.world && schoolState.connection === "connected" &&
         restoredWorld === schoolState.world.id && !pendingXRView && !document.hidden &&
         (!state.xr || renderer.xr.getSession()?.visibilityState === "visible")) {
       schoolClient.sendPose({ position: userPosition().toArray(), yaw: playerYaw(),
@@ -1948,7 +2016,7 @@ renderer.setAnimationLoop((time, frame) => {
       const hit = raycaster.intersectObjects([...city.children, ...regionStreamer.getMeshes()], false)[0];
       ground = hit?.point.y ?? 16.5;
     }
-    if (activityAllowed && !state.xr && (state.free || state.current === "region") && creative.getState().mode === "drone") {
+    if (!followingAccountPose && activityAllowed && !state.xr && (state.free || state.current === "region") && creative.getState().mode === "drone") {
       const p = camera.position;
       if (p.y < ground + 2) {
         const delta = ground + 2 - p.y;

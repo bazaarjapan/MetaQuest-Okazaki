@@ -224,14 +224,16 @@ export async function startSchoolBrowserServer({ singleClassroom = process.argv.
     for (const sql of names.split(";").map(part=>part.trim()).filter(Boolean)) await db.prepare(sql).run();
     const teacher = await seedFixturePerson(db, "teacher", 0), students = [];
     for (let i = 0; i < LIMITS.students; i++) students.push(await seedFixturePerson(db, "student", i + 1));
-    // A second temporary session for the same identity exercises logout/relogin
-    // without pretending to verify the external Google credential exchange.
-    const reloginToken = randomToken(), reloginCsrf = randomToken();
-    await db.prepare("INSERT INTO school_sessions(token_hash,user_id,csrf,expires_at,created_at) VALUES(?,?,?,?,?)")
-      .bind(digest(reloginToken), students[0].id, reloginCsrf, students[0].expiresAt, Math.floor(Date.now() / 1000)).run();
-    const studentRelogin = { ...students[0], csrf: reloginCsrf, tokenHash: digest(reloginToken),
-      cookie: `__Host-school-session=${reloginToken}`,
-      browserCookie: { ...students[0].browserCookie, value: reloginToken } };
+    // Independent browser sessions of the same D1 account. The teacher fixture
+    // stands in for the result of external Google sign-in in this local run.
+    async function secondSession(person) {
+      const sessionToken = randomToken(), csrf = randomToken(), tokenHash = digest(sessionToken);
+      await db.prepare("INSERT INTO school_sessions(token_hash,user_id,csrf,expires_at,created_at) VALUES(?,?,?,?,?)")
+        .bind(tokenHash, person.id, csrf, person.expiresAt, Math.floor(Date.now() / 1000)).run();
+      return { ...person, csrf, tokenHash, cookie: `__Host-school-session=${sessionToken}`,
+        browserCookie: { ...person.browserCookie, value: sessionToken } };
+    }
+    const studentRelogin = await secondSession(students[0]), teacherRelogin = await secondSession(teacher);
     // Actual production API creates the room with its normal authorization/CSRF
     // rules. Students remain unjoined to test the real invite + join UI.
     const response = await mf.dispatchFetch(`${origin}${singleClassroom ? "/api/classroom/enter" : "/api/worlds"}`, { method: "POST", headers: {
@@ -242,7 +244,7 @@ export async function startSchoolBrowserServer({ singleClassroom = process.argv.
     const cubeFixture = await createBrowserCubeFixture(assets), cube = cubeFixture.bytes;
     const fixtures = { runId, origin, runtimeUrl, createdAt: new Date().toISOString(),
       ephemeralAuthenticationFixtures: true, realGoogleLoginVerified: false, externalWorkerNetworkDisabled: !liveDem, liveGsiDemOnly:liveDem,
-      teacher, student: students[0], studentRelogin, otherStudent: students[1], students,
+      teacher, teacherRelogin, student: students[0], studentRelogin, otherStudent: students[1], students,
       world: result.world, inviteURL: schoolInviteURL(origin, result.world.joinCode),
       cubeFile, cube: { sha256: cubeFixture.sha256, triangles: 12, upAxis: "y", units: "m", groundPositions: cubeFixture.groundPositions },
       workerBundleSha256: digest(script), distManifestSha256: assets.manifestSha256,
