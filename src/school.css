@@ -13,6 +13,41 @@
 .student-roster-filters[hidden] { display: none; }
 .student-roster-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .school-dialog .student-roster-toggle input { width: 20px; min-height: 20px; }
+.student-roster-heading, .student-work-heading, .student-work-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.student-roster-heading { justify-content: space-between; }
+.student-placement-row .student-work-heading h4, .student-placement-row .student-work-heading span { margin: 0; }
+.school-dialog .student-work-heading button { margin-left: auto; padding: 6px 8px; font-size: .8rem; min-height: 32px; background: transparent; }
+.student-work .student-work-actions { margin-top: 10px; }
+.student-work-actions:has(.gather-confirm:not([hidden])) > button { display: none; }
+.student-work-actions:has(.gather-confirm:not([hidden])) .gather-controls { width: 100%; }
+.school-dialog .student-roster-heading h3 { margin: 0; }
+.student-work .student-work-actions button { margin: 0; font-size: .875rem; }
+.student-work-actions > button:last-child { margin-inline-start: auto; }
+.student-work-actions .gather-controls { max-width: 100%; }
+.school-dialog .gather-action { background: #066447; border-color: #066447; font-weight: 700; color: white; }
+.school-dialog .gather-action:not(:disabled):hover,
+.school-dialog .gather-action:not(:disabled):focus-visible { background: #034832; }
+.gather-confirm { background: #fff; border: 1px solid #79ad93; border-radius: 8px; padding: 12px; }
+.gather-confirm p { margin: 0 0 10px; line-height: 1.6; }
+.student-work-actions .gather-confirm .gather-action { margin-left: 12px; }
+.school-gather-report { background: #c7eee1; color: #103c31; padding: 10px 24px; font-weight: bold; overflow-wrap: anywhere; font-size: .9rem; }
+#gather-notice { position: absolute; z-index: 8; bottom: 22%; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 80%; border-radius: 10px; padding: 12px 18px; background: #0b342fee;
+  box-shadow: 0 4px 16px #0004; color: white; font-size: 1rem; overflow-wrap: anywhere; pointer-events: none; }
+@media (min-width: 760px) {
+  .student-roster-filters { grid-template-columns: 1fr auto; align-items: end; }
+  .student-roster-toggle { padding-bottom: 9px; }
+  #student-roster-count { grid-column: 1 / -1; margin: 0; }
+}
+@media (max-width: 600px) {
+  .school-dialog .student-work-heading button { margin-left: 0; }
+  .school-dialog #student-roster-count { text-wrap: balance; }
+  .student-work-actions > button:last-child { margin-inline-start: 0; }
+  .student-work-actions, .gather-controls, .student-work-actions button { width: 100%; }
+  .student-work-actions .gather-confirm .gather-action { margin: 8px 0 0; }
+}
 .school-heading h2 { font-size: 1.2rem; margin: 0; }
 .school-dialog h3 { font-size: 1rem; margin: 0 0 10px; }
 .school-dialog button, .school-dialog input, .school-dialog select { font: inherit; box-sizing: border-box; }

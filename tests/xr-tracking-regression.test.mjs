@@ -19,7 +19,7 @@ function fixture({leftVisible=true,rightVisible=true,free=true,pending=false}={}
   const visits = [];
   const scope = { THREE, state, controllers, rig, camera, activityAllowed:true, simulationSeconds:0, xrExitPending:false,
     pendingXRView:null, xrMoveYaw:0, xrViewOrientation:new THREE.Quaternion(), xrPhysicalOrientation:new THREE.Quaternion(),
-    xrTracking:{left:null,right:null,leftNeutral:false},
+    xrTracking:{left:null,right:null,leftNeutral:false},gatherHint:"",
     renderer:{xr:{getSession:()=>session}}, previousButtons:new Map(), flight:createFlightState(), xrFlightStart:navigation.createXRFlightStart(),
     temp:new THREE.Vector3(), ...navigation, ...ground, stickAxes,updateFlight,resetFlight,flightConfig,
     xrGround:ground.createXRGroundState(), terrainOnlySample:()=>null,

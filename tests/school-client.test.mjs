@@ -10,7 +10,7 @@ const world = (id = WORLD) => ({ id, name: "授業", joinCode: "ABCDEFGHIJKL" })
 const snapshot = (id = WORLD, revision = 0) => ({ world: world(id), revision, restoreCommit: null, assets: [], objects: [], participants: [], snapshots: [] });
 const deferred = () => { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; };
 const tick = async () => { await new Promise((resolve) => setImmediate(resolve)); };
-function harness() {
+function harness(options = {}) {
   const calls = [], timers = new Map(), intervals = new Map(), sockets = [];
   let clock = 1000, serial = 0, signedIn = false;
   const routes = new Map();
@@ -40,13 +40,67 @@ function harness() {
     if (path.endsWith(`/assets/${ASSET}`)) return new Response(new Uint8Array([1, 2, 3]));
     return response({ error: "not_found" }, 404);
   };
-  const client = createSchoolClient({ origin: "https://metaquest001.gigach.net", fetchImpl, WebSocketImpl: FakeSocket, now: () => clock,
+  const client = createSchoolClient({ ...options, origin: "https://metaquest001.gigach.net", fetchImpl, WebSocketImpl: FakeSocket, now: () => clock,
     setTimeoutImpl: (fn, delay) => { const id = ++serial; timers.set(id, { fn, delay }); return id; }, clearTimeoutImpl: (id) => timers.delete(id),
     setIntervalImpl: (fn, delay) => { const id = ++serial; intervals.set(id, { fn, delay }); return id; }, clearIntervalImpl: (id) => intervals.delete(id) });
   const authenticate = async () => { await client.init(); await client.login("credential-not-stored"); };
   const join = async () => { await authenticate(); await client.openWorld(WORLD); sockets.at(-1).open(); };
   return { client, calls, routes, response, timers, intervals, sockets, authenticate, join, advance: (value) => { clock += value; }, setSignedIn: (value) => { signedIn = value; } };
 }
+
+test("teacher sends only the chosen work and confirmed count, tracks replies and clears them on restore",async()=>{
+  const h=harness();await h.join();
+  const ws=h.sockets[0], room={type:"state",...snapshot(WORLD,3),objects:[{id:OTHER,assetId:ASSET}]};
+  ws.message(room);
+  await assert.rejects(h.client.gatherStudents(OTHER,2,2),/stale_revision/);
+  const wait=h.client.gatherStudents(OTHER,2,3), {requestId}=ws.sent.at(-1);
+  assert.deepEqual(ws.sent.at(-1),{type:"gather",id:OTHER,count:2,revision:3,restoreCommit:null,requestId});
+  ws.message({type:"ack",requestId,count:2,failed:0,id:OTHER});
+  await wait;
+  const progress={type:"gather.progress",requestId,arrived:1,failed:0};
+  ws.message(progress);ws.message({...progress,arrived:2,requestId:WORLD});
+  ws.message({...progress,arrived:3});
+  assert.equal(h.client.getState().gather.arrived,1);
+  assert.equal(h.client.getState().pendingSaves,0);
+  ws.message({...room,revision:4,restoreCommit:OTHER});
+  ws.message({...progress,arrived:2});
+  assert.equal(h.client.getState().gather,null);
+  h.client.destroy();
+});
+
+test("a student moves only for a current assignment and reports a move once",async()=>{
+  for(const reason of ["success","move","delete","timeout","restore","leave","newer"]){
+    const gate=deferred(),attempts=[];
+    const h=harness({onGather:async (item,slot,count,valid)=>{
+      await gate.promise;
+      if(!valid())return false;
+      attempts.push([item.id,slot,count]);return true;
+    }});
+    h.routes.set("GET /api/config",()=>h.response({configured:true,singleClassroom:true}));
+    h.routes.set("POST /api/auth/student",()=>h.response({user:{...USER,role:"student"},csrf:"test"}));
+    h.routes.set("POST /api/classroom/enter",()=>h.response({world:world()}));
+    await h.client.loginStudent("s01","1234");
+    const ws=h.sockets[0];ws.open();
+    const work={id:OTHER,assetId:ASSET,ownerId:USER.id,bounds:{min:[0,0,0],max:[1,1,1]}};
+    const room={type:"state",...snapshot(WORLD,1),objects:[work],assets:[{id:ASSET}]};
+    ws.message(room);
+    await assert.rejects(h.client.gatherStudents(OTHER,2,1),/teacher_required/);
+    const command={type:"gather",id:OTHER,count:2,slot:0,revision:1,restoreCommit:null,requestId:ASSET};
+    ws.message({...command,slot:2});ws.message({...command,restoreCommit:WORLD});
+    ws.message(command);ws.message(command);
+    if(reason==="move")ws.message({type:"objects",revision:2,objects:[{...work,bounds:{min:[4,4,4],max:[5,5,5]}}]});
+    if(reason==="delete")ws.message({type:"objects",revision:2,objects:[]});
+    if(reason==="timeout")h.advance(15001);
+    if(reason==="restore")ws.message({...room,revision:2,restoreCommit:WORLD});
+    if(reason==="leave")h.client.leaveWorld();
+    if(reason==="newer")ws.message({...command,slot:1,requestId:WORLD});
+    gate.resolve();await tick();
+    assert.deepEqual(attempts,reason==="success"?[[OTHER,0,2]]:reason==="newer"?[[OTHER,1,2]]:[],reason);
+    assert.deepEqual(ws.sent.filter(m=>m.type==="gather.result").map(m=>m.arrived),
+      reason==="success"?[true]:reason==="newer"?[false,true]:["leave","restore"].includes(reason)?[]:[false],reason);
+    h.client.destroy();
+  }
+});
 
 test("single classroom reconnects a signed-in teacher automatically without an invite or picker", async () => {
   const h=harness();h.setSignedIn(true);

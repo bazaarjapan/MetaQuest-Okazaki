@@ -270,6 +270,57 @@ export class SchoolRoom {
     socket.send(JSON.stringify({ ...packet, requestId }));
     this.broadcast(packet, socket);
   }
+  async gather(socket, attachment, { session, world }, value) {
+    if (!managesWorld(world, session)) fail(403, "teacher_required");
+    const { requestId, id, count, revision, restoreCommit } = value;
+    // Clients can select an existing work, never a destination or a recipient.
+    if (Object.keys(value).length !== 6 || !validId(requestId) || !validId(id) ||
+        !Number.isInteger(count) || count < 1 || count > LIMITS.students) fail(400, "invalid_command");
+    if (revision !== this.state.revision || restoreCommit !== this.poseRestoreCommit()) fail(409, "stale_revision");
+    const work = this.state.objects.find(item => item.id === id);
+    if (!work) fail(404, "object_not_found");
+    if (this.now() - (attachment.gather?.started ?? -Infinity) < 5000) fail(429, "gather_rate_limit");
+    const author = await first(this.env.DB, `SELECT u.id FROM school_members m JOIN school_users u ON u.id=m.user_id
+      WHERE m.world_id=? AND u.id=? AND u.role='student'`, world.id, work.ownerId);
+    if (!author) fail(403, "student_work_required");
+    const before = this.sessions.size;
+    if (await this.pruneExpired() || this.sessions.size !== before) this.broadcastPresence();
+    if (this.sessions.get(socket) !== attachment || socket.readyState !== 1) return;
+    if (attachment.avatar.role !== "teacher") fail(403, "teacher_required");
+    const students = [...this.sessions].filter(([peer, member]) =>
+      peer.readyState === 1 && member.avatar.role === "student");
+    if (students.length !== count) fail(409, "gather_members_changed");
+    // An ephemeral ticket only lives on this teacher socket. No world edit,
+    // checkpoint change or queued movement for a student who joins later.
+    const ticket = { requestId, started: this.now(), restoreCommit, remaining: [], count, arrived: 0, failed: 0 };
+    for (const [slot, [peer, member]] of students.entries()) {
+      try {
+        peer.send(JSON.stringify({ type: "gather", requestId, id, slot, count, revision, restoreCommit }));
+        ticket.remaining.push(member.userId);
+      } catch { ticket.failed++; this.remove(peer, 1011, "connection lost"); }
+    }
+    attachment.gather = ticket;
+    attachment.lastSeenAt = ticket.started;
+    socket.serializeAttachment(attachment);
+    socket.send(JSON.stringify({ type: "ack", requestId, id, count, failed: ticket.failed }));
+    if (ticket.failed) this.broadcastPresence();
+  }
+  gatherResult(session, value) {
+    if (session.role !== "student" || !validId(value.requestId) || typeof value.arrived !== "boolean") return;
+    for (const [teacher, member] of this.sessions) {
+      const ticket = member.gather;
+      if (member.avatar.role !== "teacher" || !ticket || ticket.requestId !== value.requestId ||
+          ticket.restoreCommit !== this.poseRestoreCommit() || this.now() - ticket.started > 20000) continue;
+      const index = ticket.remaining.indexOf(session.id);
+      if (index < 0) continue;
+      ticket.remaining.splice(index, 1);
+      if (value.arrived) ticket.arrived++; else ticket.failed++;
+      teacher.serializeAttachment(member);
+      const { requestId, arrived, failed } = ticket;
+      try { teacher.send(JSON.stringify({ type: "gather.progress", requestId, arrived, failed })); }
+      catch { this.remove(teacher, 1011, "connection lost"); }
+    }
+  }
   async punch(socket, attachment, restoreCommit, requestedTargetId) {
     const time = this.now(), commit = this.poseRestoreCommit();
     if (restoreCommit !== commit || (attachment.poseRestoreCommit ?? null) !== commit ||
@@ -348,6 +399,8 @@ export class SchoolRoom {
           socket.serializeAttachment(attachment);
           this.broadcastPresence();
         }
+        if (value.type === "gather") { await this.gather(socket, attachment, authorization, value); return; }
+        if (value.type === "gather.result") { this.gatherResult(session, value); return; }
         if (value.type === "punch") { await this.punch(socket, attachment, value.restoreCommit, value.targetId); return; }
         if (value.type === "ping") {
           const pingAt = this.now();

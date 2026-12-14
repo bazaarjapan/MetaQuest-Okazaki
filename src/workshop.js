@@ -869,6 +869,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     // Rendering-only handle: avoid cloning the full classroom every frame.
     // Editing an existing placement is not holding a new inventory item.
     getAssetThumbnail, isPicking: () => picking,
+    interruptPicking: () => { if (picking) returnToEditor(); },
     getHeldDraft: () => draft && !draft.baseId && canChange(draft) ? draft.mesh : null,
     getState: () => {
       const objects = [...remote.values()].map((item) => draft?.id === item.id ? publicObject(draft) : publicObject(item));
