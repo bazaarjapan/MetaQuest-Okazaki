@@ -87,10 +87,10 @@ async function setup() {
     rows: () => all(db, "SELECT * FROM school_assets ORDER BY id"), close: () => sqlite.close() };
 }
 
-test("interrupted ten-slot/25MiB reservations expire and orphan cleanup releases quotas without touching ready originals", async () => {
+test("interrupted ten-slot reservations expire and orphan cleanup releases quotas without touching ready originals", async () => {
   const s = await setup();
   const old = s.now() - assetReservationPolicy.leaseSeconds - 1;
-  for (let i = 0; i < 10; i++) await s.asset({ reservedAt: old, bytes: LIMITS.userAssetBytes / 10 });
+  for (let i = 0; i < 10; i++) await s.asset({ reservedAt: old, bytes: LIMITS.stlBytes });
   const original = await s.asset({ owner: s.other, reservedAt: old, ready: true });
   const otherWorld = await s.asset({ world: s.otherWorldId, reservedAt: old });
   const result = await s.cleanup(); assert.equal(result.claimed, 10); assert.equal(result.removed, 10);
@@ -101,13 +101,13 @@ test("interrupted ten-slot/25MiB reservations expire and orphan cleanup releases
   s.close();
 });
 
-test("fresh six-MiB pending leases remain counted and atomic concurrent reservations cannot exceed byte or count quotas", async () => {
+test("the former 25 MiB aggregate limit is gone and concurrent reservations still respect the ten slots", async () => {
   const s = await setup();
   const attempts = await Promise.allSettled(Array.from({ length: 8 }, () => s.asset({ bytes: LIMITS.stlBytes })));
-  assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 4);
-  assert.equal(attempts.filter((item) => item.status === "rejected" && item.reason.code === "asset_quota_exceeded").length, 4);
+  assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 8);
+  assert.equal(attempts.filter((item) => item.status === "rejected" && item.reason.code === "asset_quota_exceeded").length, 0);
   s.advance(assetReservationPolicy.leaseSeconds - 1);
-  assert.equal((await s.cleanup()).claimed, 0); assert.equal((await s.rows()).length, 4); assert.equal(s.deletes.length, 0);
+  assert.equal((await s.cleanup()).claimed, 0); assert.equal((await s.rows()).length, 8); assert.equal(s.deletes.length, 0);
   s.close();
   const slots = await setup();
   const counted = await Promise.allSettled(Array.from({ length: 15 }, () => slots.asset({ stored: false })));
@@ -119,7 +119,7 @@ test("fresh six-MiB pending leases remain counted and atomic concurrent reservat
 test("cleanup-query failure cannot make expired slots or bytes permanently quota-counted", async () => {
   const s = await setup(), old = s.now() - assetReservationPolicy.leaseSeconds - 1;
   const expired = [];
-  for (let i = 0; i < 10; i++) expired.push(await s.asset({ reservedAt: old, bytes: LIMITS.userAssetBytes / 10 }));
+  for (let i = 0; i < 10; i++) expired.push(await s.asset({ reservedAt: old, bytes: LIMITS.stlBytes }));
   s.fault(/UPDATE school_assets SET created_at/, "all", Error("cleanup D1 unavailable"));
   const ready = await s.upload(); assert.equal((await s.rows()).length, 11);
   await assert.rejects(completeAssetReservation(s.db, s.user, s.worldId, expired[0], old, s.now()),

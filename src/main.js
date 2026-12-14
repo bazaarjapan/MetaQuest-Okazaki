@@ -853,6 +853,10 @@ async function gatherAtWork(item, slot, count, stillValid) {
     if (locateStreamTarget === target) locateStreamTarget = null;
   }
 }
+function occupiedCreationBoxes() {
+  return schoolState.objects.filter(o => o.bounds).map(({ bounds }) => new THREE.Box3(
+    new THREE.Vector3().fromArray(bounds.min), new THREE.Vector3().fromArray(bounds.max)));
+}
 async function locateWorkshopObject(item, stillValid = () => true) {
   if (state.xr || xrEntering || !schoolClient.getState().user) return false;
   const target = new THREE.Vector3(...item.position);
@@ -867,7 +871,7 @@ async function locateWorkshopObject(item, stillValid = () => true) {
     const deadline=performance.now()+15000;
     do {
       if(locateStreamTarget!==target || !stillValid() || state.xr || xrEntering || document.hidden || state.free || userPosition().distanceTo(departure)>.01) return false;
-      const occupied=workshop.group.children.filter(entry=>!entry.userData.isDraft).map(entry=>new THREE.Box3().setFromObject(entry));
+      const occupied=occupiedCreationBoxes();
       const feet=findWorkLanding(box,userPosition(),regionalPlacementEnvironment,occupied);
       if(feet) {
         // Ground-relative eye position avoids falling from an overhead camera.
@@ -1574,8 +1578,7 @@ function justPressed(source, index) {
 function landInXR(x, z, now) {
   if (now < xrGround.nextLandingCheck) return false;
   xrGround.nextLandingCheck = now + 250;
-  const occupied = workshop.group.children.filter(mesh => !mesh.userData.isDraft)
-    .map(mesh => new THREE.Box3().setFromObject(mesh));
+  const occupied = occupiedCreationBoxes();
   const floor = findXRLanding(x, z, regionalPlacementEnvironment, terrainOnlySample, occupied);
   if (floor === null) {
     showXRGroundMessage(xrGround, "地面を確認できません", now);
@@ -1915,6 +1918,7 @@ renderer.setAnimationLoop((time, frame) => {
       flying: state.xr ? !walkingXR : soundMovement.mode === "drone" || soundMovement.flying,
       boosting: soundMovement.animation === "boost",
     });
+    workshop.updateView(time);
     exhibitLabels.update({objects:schoolState.objects,position:userPosition(),time,enabled:activityAllowed,
       camera:state.xr?null:camera,viewCamera:camera,viewportHeight:viewport.clientHeight,maxPixels:Math.min(300,viewport.clientWidth*.65)});
     radar.update({position:userPosition(),yaw:creative.getState().mode==="creative"?creative.getState().yaw:

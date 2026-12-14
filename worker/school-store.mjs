@@ -170,11 +170,9 @@ export async function reserveAsset(db, session, worldId, asset, now) {
   const row = await first(db, `INSERT INTO school_assets(id,world_id,owner_id,object_key,name,up_axis,units,bytes,triangles,sha256,status,created_at)
     SELECT ?,?,?,?,?,?,?,?,?,?,'pending',? WHERE
     (SELECT COUNT(*) FROM school_assets WHERE world_id=? AND owner_id=? AND
-      (status='ready' OR (status='pending' AND created_at>=0 AND created_at>?)))<? AND
-    COALESCE((SELECT SUM(bytes) FROM school_assets WHERE world_id=? AND owner_id=? AND
-      (status='ready' OR (status='pending' AND created_at>=0 AND created_at>?))),0)+?<=? RETURNING id`,
+      (status='ready' OR (status='pending' AND created_at>=0 AND created_at>?)))<? RETURNING id`,
   asset.id, worldId, session.id, asset.object_key, asset.name, asset.up_axis, asset.units, asset.bytes, asset.triangles, asset.sha256, now,
-  worldId, session.id, cutoff, LIMITS.userAssets, worldId, session.id, cutoff, asset.bytes, LIMITS.userAssetBytes);
+  worldId, session.id, cutoff, LIMITS.userAssets);
   if (!row) fail(409, "asset_quota_exceeded");
 }
 // Positive created_at is an active lease. A negative value is a private

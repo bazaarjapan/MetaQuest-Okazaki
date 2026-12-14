@@ -12,9 +12,9 @@ export function placementScaleFactor(event, scale) {
     !scale.every(value=>Number.isFinite(value) && value>0) || event.deltaY===0) return 1;
   const pixels=event.deltaY * ([1,16,800][event.deltaMode ?? 0]);
   const desired=Math.exp(-Math.max(-240,Math.min(240,pixels))*Math.log(1.1)/100);
-  const lower=1e-6/Math.min(...scale),upper=100/Math.max(...scale);
-  if(lower>upper || (lower>1 && desired<=1) || (upper<1 && desired>=1)) return 1;
-  return Math.max(lower,Math.min(upper,desired));
+  const lower=1e-6/Math.min(...scale);
+  if(lower>1 && desired<=1) return 1;
+  return Math.max(lower,desired);
 }
 
 export function createHotbar({ workshop, preferenceStorage, getUser, camera, canvas, scene, getEnvironment, getObstacles = () => [],
@@ -244,7 +244,9 @@ export function createHotbar({ workshop, preferenceStorage, getUser, camera, can
     let saved = 0;
     importNotice(`${label}にSTLを読み込んでいます…`);
     try {
-      const ok = await workshop.importFiles(files, { onSaved(id) {
+      const ok = await workshop.importFiles(files, { onProgress(text) {
+        if (identity === identityToken()) importNotice(`${label} · ${text}`);
+      }, onSaved(id) {
         layout.assign(currentState(), id, start);
         saved++; renderSignature = "";
       } });

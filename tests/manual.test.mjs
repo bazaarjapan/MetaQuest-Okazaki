@@ -44,8 +44,9 @@ test('manual documents implemented controls, cloud persistence and quotas',()=>{
   assert.match(manual,/次回も同じID・パスワード/); assert.match(manual,/全員の作品・位置が巻き戻ります/);
   assert.match(manual,new RegExp(`最大${LIMITS.students}人`));
   assert.match(manual,new RegExp(`最大${LIMITS.userAssets}ファイル`));
-  assert.match(manual,new RegExp(`${LIMITS.stlBytes/1024/1024}MiB・2万三角形`));
-  assert.match(manual,new RegExp(`合計${LIMITS.userAssetBytes/1024/1024}MiB`));
+  assert.match(manual,/元ファイルの容量に上限はありません/);
+  assert.match(manual,/幅・高さ・奥行きと拡大倍率に上限はありません/);
+  assert.doesNotMatch(manual,/6MiB・2万三角形まで|合計25MiB|各100mまで/);
   assert.match(manual,new RegExp(`高速上昇</strong>（${creativeConfig.fastClimbSpeed}m/s）`));
   assert.deepEqual(creativeViews,['first','back','front']);
   assert.match(manual,/後方 → 前方 → 一人称/);

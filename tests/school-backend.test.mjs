@@ -344,6 +344,22 @@ test('slow terrain fetch leaves poses/pings/restore live and rejects stale or lo
     }finally{s.sqlite.close();}
   }
 });
+test("server accepts a 250 m tower and shares its placement with other users", async t => {
+  const s = await setup(), teacher = await s.user("teacher", "teacher"), student = await s.user("student");
+  t.after(() => s.sqlite.close());
+  const world = await createWorld(s.db, teacher, {}, s.now());
+  await joinWorld(s.db, student, world.join_code, s.now());
+  const asset = (await (await upload(s, world, student)).json()).asset;
+  const a = await s.connect(world.id, student), b = await s.connect(world.id, teacher);
+  const position = await unusedCoreLocation();
+  const create = { type:"object.create", id:crypto.randomUUID(), requestId:crypto.randomUUID(), revision:0,
+    assetId:asset.id, position, rotation:[0,0,0], scale:[1,250,1] };
+  await a.room.webSocketMessage(a.socket, JSON.stringify(create));
+  assert.equal(a.socket.messages.at(-1).type, "ack");
+  const { bounds } = a.room.state.objects[0];
+  assert.ok(Math.abs(bounds.max[1] - bounds.min[1] - 250) < 1e-5);
+  assert.ok(b.socket.messages.some(m => m.type === "objects" && m.objects[0]?.scale[1] === 250));
+});
 test("server sync validates actual core empty ground, ignores ownership lies, saves/restores and rejects stale clients", async () => {
   const s = await setup(), teacher = await s.user("teacher", "teacher"), student = await s.user("student"), stranger = await s.user("other"), world = await createWorld(s.db, teacher, {}, s.now());
   await joinWorld(s.db, student, world.join_code, s.now()); await joinWorld(s.db, stranger, world.join_code, s.now());

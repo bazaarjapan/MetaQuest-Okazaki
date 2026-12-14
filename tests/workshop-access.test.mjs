@@ -518,16 +518,16 @@ test("other owners render but every mutation and import reuse remains own-only",
   assert.equal(await f.workshop.cycleOwnAsset(), false); assert.equal(f.calls.edits, 0);
 });
 
-test("scale multiplication clamps rounding overshoot but still rejects genuinely excessive transforms",async t=>{
+test("scale can pass 100 even when a large preview extends beyond this map",async t=>{
   const f=await fixture(t);await f.workshop.importFiles([f.file()]);
   f.registry.get('object-scale').value='98.1';f.registry.get('object-scale').dispatch('change');
   f.workshop.adjustSelected({scaleFactor:100/98.1});
-  assert.deepEqual(f.workshop.getState().current.scale,[100,100,100]);
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-100)<1e-10));
   assert.ok(!f.workshop.getState().message.includes('値が範囲外'));
-  assert.equal(f.workshop.adjustSelected({scaleFactor:2}).valid,false);
-  assert.deepEqual(f.workshop.getState().current.scale,[100,100,100]);
-  f.workshop.adjustSelected({scaleFactor:1e-8});
-  assert.deepEqual(f.workshop.getState().current.scale,[1e-6,1e-6,1e-6]);
+  f.workshop.adjustSelected({scaleFactor:2});
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-200)<1e-10));
+  f.workshop.adjustSelected({scaleFactor:5e-9});
+  assert.ok(f.workshop.getState().current.scale.every(n=>Math.abs(n-1e-6)<1e-18));
 });
 test("preview preserves committed mesh; cancel and remote restore keep latest state", async (t) => {
   const f = await fixture(t); await f.workshop.importFiles([f.file()]); await f.workshop.commitSelected(); await f.settle();

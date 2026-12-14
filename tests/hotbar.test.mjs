@@ -10,13 +10,13 @@ test("number row 1 through 0 maps exactly to ten distinct slots",()=>{
   assert.deepEqual([1,2,3,4,5,6,7,8,9,0].map(n=>api.hotbarSlot(`Digit${n}`)),[0,1,2,3,4,5,6,7,8,9]);
   for(const key of ["KeyW","Escape","Digit10","Numpad1","F5",""]) assert.equal(api.hotbarSlot(key),-1);
 });
-test("wheel normalizes devices, scales proportionally, and clamps transform bounds",()=>{
+test("wheel normalizes devices, scales proportionally, and has no upper scale cap",()=>{
   const factor=(deltaY,deltaMode=0,scale=[1,1,1])=>api.placementScaleFactor({deltaY,deltaMode},scale);
   assert.ok(Math.abs(factor(-100)-1.1)<1e-12);
   assert.ok(Math.abs(factor(100)*factor(-100)-1)<1e-12);
   assert.equal(factor(-100),factor(-6.25,1));assert.equal(factor(-100),factor(-.125,2));
-  assert.equal(factor(-100,0,[100,50,25]),1);assert.equal(factor(100,0,[1e-6,2e-6,4e-6]),1);
-  assert.equal(factor(100,0,[1000,1000,1000]),.1);assert.equal(factor(-100,0,[1000,1000,1000]),1);
+  assert.equal(factor(-100,0,[100,50,25]),factor(-100));assert.equal(factor(100,0,[1e-6,2e-6,4e-6]),1);
+  assert.equal(factor(100,0,[1000,1000,1000]),factor(100));assert.equal(factor(-100,0,[1000,1000,1000]),factor(-100));
   assert.equal(factor(-100,0,[1e-7,1e-7,1e-7]),10);assert.equal(factor(100,0,[1e-7,1e-7,1e-7]),1);
   assert.ok(factor(1e9)>.7);
   for(const event of [{deltaY:NaN},{deltaY:Infinity},{deltaY:100,ctrlKey:true},{deltaY:100,metaKey:true},{deltaY:100,deltaMode:3}])

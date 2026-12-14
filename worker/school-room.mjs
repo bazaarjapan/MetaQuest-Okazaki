@@ -34,10 +34,12 @@ export function validatePose(value) {
     ...(value.animation === undefined ? {} : { animation: value.animation }) };
 }
 export function validateTransform(value) {
+  const scale = vector(value.scale, 0.000001, Infinity, "scale");
+  if (!scale.every(v => Number.isFinite(Math.fround(v)))) fail(400, "invalid_scale");
   return {
     position: vector(value.position, -25000, 25000, "position"),
     rotation: vector(value.rotation, -Math.PI * 100, Math.PI * 100, "rotation"),
-    scale: vector(value.scale, 0.000001, 100, "scale"),
+    scale,
   };
 }
 function overlaps(a, b) {
@@ -563,12 +565,10 @@ export class SchoolRoom {
     if (value.assetId !== undefined && value.assetId !== assetId) fail(400, "asset_change_not_allowed");
     const asset = await getAsset(this.env.DB, world.id, assetId);
     if (asset.owner_id !== session.id) fail(403, "asset_owner_required");
-    if (this.state.objects.reduce((sum, object) => sum + (object.id === current?.id ? 0 : object.triangles), asset.triangles) > LIMITS.worldTriangles) fail(409, "world_triangle_limit");
     const transform = validateTransform(value), model = await this.model(asset);
     const candidate={ positions: model.positions, ...transform };
     const placement = validatePlacement(candidate, { ...environment, obstacles: [] });
     if (!placement.valid) fail(409, "invalid_placement", placement.error);
-    if (placement.bounds.max.some((n, axis) => n - placement.bounds.min[axis] > LIMITS.objectMeters)) fail(409, "object_size_limit");
     if (this.state.objects.some((object) => object.id !== current?.id && overlaps(placement.bounds, object.bounds))) fail(409, "object_overlap");
     const object = { id: current?.id ?? value.id ?? crypto.randomUUID(), ownerId: session.id, assetId,
       name: asset.name, ...appearance, position: [...placement.position], rotation: transform.rotation, scale: transform.scale,
