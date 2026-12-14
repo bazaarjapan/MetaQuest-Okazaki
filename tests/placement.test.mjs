@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { createSurfaceIndex, validatePlacement, placementFootprint } from "../src/placement.js";
+import { createSurfaceIndex, validatePlacement, placementFootprint, freePlacement } from "../src/placement.js";
 import { safeWorkshopTransform } from "../src/workshop-access.js";
 import { validateTransform } from "../worker/school-room.mjs";
 
@@ -19,6 +19,16 @@ const candidate = (overrides = {}) => ({ positions: cube(), position: [0, 999, 0
 const context = (overrides = {}) => ({ terrain: ground, obstacles: [], bounds: [-20, -20, 20, 20], ...overrides });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 
+test("free placement preserves the origin and measures the rotated mesh at that height", () => {
+  const item = candidate({position:[12000,83,-13500], rotation:[Math.PI/2,0,0], scale:[2,3,4]});
+  const result = freePlacement(item);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.position, item.position);
+  assert.deepEqual(result.bounds, {min:[11998,79,-13500],max:[12002,87,-13494]});
+  assert.equal(freePlacement({...item, scale:[0,1,1]}).valid, false);
+  assert.equal(freePlacement({...item, positions:new Float32Array(9)}).valid, false);
+  assert.equal(freePlacement({...item, position:[0,Infinity,0]}).valid, false);
+});
 test("placement snaps to trusted ground instead of accepting submitted Y", () => {
   const result = validatePlacement(candidate(), context()); assert.equal(result.valid, true);
   assert.deepEqual(result.position, [0, 3, 0]); assert.deepEqual(result.bounds, { min: [-1, 3, -1], max: [1, 5, 1] });
@@ -33,10 +43,17 @@ test("a tall inverted work can be saved and redisplayed at its computed height",
   assert.deepEqual(validateTransform(item).position,item.position);
   assert.equal(validatePlacement(item,context()).valid,true);
   assert.doesNotThrow(()=>placementFootprint(item));
-  for(const position of [[0,1e308,0],[0,Infinity,0],[26000,3,0]]) {
+  for(const position of [[1e308,0,0],[0,1e308,0],[0,Infinity,0],[0,0,NaN]]) {
     assert.equal(safeWorkshopTransform({...item,position}),false);
     assert.throws(()=>validateTransform({...item,position}));
+    assert.throws(()=>validateTransform({...item,position,placementMode:"free"}));
+    assert.equal(freePlacement({...item,position}).valid,false);
   }
+  const distant = {...item,position:[35000,3,-35000]};
+  assert.equal(safeWorkshopTransform(distant),true);
+  assert.throws(()=>validateTransform(distant));
+  assert.deepEqual(validateTransform({...distant,placementMode:"free"}).position,distant.position);
+  assert.equal(freePlacement(distant).valid,true);
 });
 test("sloped terrain ground contact follows actual bottom footprint", () => {
   const sloped = createSurfaceIndex(plane(-20, -20, 20, 20, (x, z) => 3 + x * .2 + z * .3));

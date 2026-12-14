@@ -14,6 +14,11 @@ export function validPlacementOrigin(position) {
     Number.isFinite(v) && (axis === 1 ? Number.isFinite(Math.fround(v)) : Math.abs(v) <= 25000));
 }
 
+export function validFreePlacementOrigin(position) {
+  return Array.isArray(position) && position.length === 3 &&
+    position.every(value => Number.isFinite(value) && Number.isFinite(Math.fround(value)));
+}
+
 function vector(value, name) {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) throw new Error(`Invalid ${name}`);
   return value;
@@ -198,17 +203,25 @@ function triangleTouchesRectangle(points, box) {
   }
   return true;
 }
-function transformedPositions(source, rotation, scale, position) {
+function transformedPositions(source, rotation, scale, position, { worldY = 0, boundsOnly = false } = {}) {
   const [rx, ry, rz] = rotation, a = Math.cos(rx), b = Math.sin(rx), c = Math.cos(ry), d = Math.sin(ry), e = Math.cos(rz), f = Math.sin(rz);
   // Same intrinsic Euler XYZ convention as THREE.Euler(..., 'XYZ').
   const matrix = [c * e, -c * f, d, a * f + b * d * e, a * e - b * d * f, -b * c, b * f - a * d * e, b * e + a * d * f, a * c];
-  const result = new Float64Array(source.length), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const result = boundsOnly ? null : new Float64Array(source.length);
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < source.length; i += 3) {
     const x = source[i] * scale[0], y = source[i + 1] * scale[1], z = source[i + 2] * scale[2];
-    const values = [matrix[0] * x + matrix[1] * y + matrix[2] * z + position[0], matrix[3] * x + matrix[4] * y + matrix[5] * z, matrix[6] * x + matrix[7] * y + matrix[8] * z + position[2]];
+    const values = [
+      matrix[0] * x + matrix[1] * y + matrix[2] * z + position[0],
+      matrix[3] * x + matrix[4] * y + matrix[5] * z + worldY,
+      matrix[6] * x + matrix[7] * y + matrix[8] * z + position[2]
+    ];
     for (let axis = 0; axis < 3; axis++) {
       if (!Number.isFinite(Math.fround(values[axis]))) throw Error("Invalid transformed coordinate");
-      result[i + axis] = values[axis]; min[axis] = Math.min(min[axis], values[axis]); max[axis] = Math.max(max[axis], values[axis]); }
+      if (result) result[i + axis] = values[axis];
+      min[axis] = Math.min(min[axis], values[axis]);
+      max[axis] = Math.max(max[axis], values[axis]);
+    }
   }
   return { positions: result, bounds: { min, max } };
 }
@@ -218,7 +231,7 @@ export function placementFootprint(candidate) {
   if(!(p instanceof Float32Array) || !p.length || p.length%9 || p.length>180000 || !p.every(Number.isFinite)) throw Error("Invalid object triangles");
   const rotation=vector(candidate.rotation,"rotation"),scale=vector(candidate.scale,"scale"),position=vector(candidate.position,"position");
   if(scale.some(v=>v<1e-6||!Number.isFinite(Math.fround(v)))||!validPlacementOrigin(position)||rotation.some(v=>Math.abs(v)>Math.PI*100)) throw Error("Invalid object transform");
-  const {min,max}=transformedPositions(p,rotation,scale,position).bounds;
+  const {min,max}=transformedPositions(p,rotation,scale,position,{boundsOnly:true}).bounds;
   return [min[0],min[2],max[0],max[2]];
 }
 export const placementIntersects=(a,b)=>a[0]<=b[2]&&a[2]>=b[0]&&a[1]<=b[3]&&a[3]>=b[1];
@@ -235,6 +248,33 @@ export function terrainCoversBox(terrain, box) {
     {terrain,obstacles:[],bounds:[x0-.01,z0-.01,x1+.01,z1+.01]}).valid;
 }
 
+function validatedCandidate(candidate, validOrigin = validPlacementOrigin) {
+  const source = candidate?.positions;
+  if (!(source instanceof Float32Array) || !source.length || source.length % 9 || source.length > 20000 * 9) throw new Error("Invalid object triangles");
+  for (const value of source) if (!Number.isFinite(value) || Math.abs(value) > 1e9) throw new Error("Invalid object coordinate");
+  for (let i = 0; i < source.length; i += 9) {
+    const ax = source[i + 3] - source[i], ay = source[i + 4] - source[i + 1], az = source[i + 5] - source[i + 2];
+    const bx = source[i + 6] - source[i], by = source[i + 7] - source[i + 1], bz = source[i + 8] - source[i + 2];
+    if (![ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx].some((value) => value !== 0)) throw new Error("Object contains a degenerate triangle");
+  }
+  const position = vector(candidate.position, "position"), rotation = vector(candidate.rotation, "rotation"), scale = vector(candidate.scale, "scale");
+  if (scale.some((value) => value < 1e-6 || !Number.isFinite(Math.fround(value)))) throw new Error("Scale must be at least 0.000001 and renderable");
+  if (!validOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
+  return { source, position, rotation, scale };
+}
+
+// Use the selected XYZ origin verbatim. Bounds come from the transformed
+// mesh so that snapshots, the radar and visits all describe the saved work.
+export function freePlacement(candidate) {
+  try {
+    const { source, position, rotation, scale } = validatedCandidate(candidate, validFreePlacementOrigin);
+    const { bounds } = transformedPositions(source, rotation, scale, position, { worldY: position[1], boundsOnly: true });
+    return { valid: true, position: [...position], bounds, error: null };
+  } catch (error) {
+    return { valid: false, position: null, bounds: null, error: error instanceof Error ? error.message : "Invalid placement" };
+  }
+}
+
 /**
  * Validate real transformed triangles. Returns {valid, position, bounds, error}.
  * Candidate XYZ rotation is radians; positive XYZ scale is at least 1e-6. Y is
@@ -245,17 +285,7 @@ export function terrainCoversBox(terrain, box) {
 export function validatePlacement(candidate, { terrain, obstacles = [], bounds, error:sourceError } = {}) {
   try {
     if(sourceError)throw Error(sourceError);
-    const source = candidate?.positions;
-    if (!(source instanceof Float32Array) || !source.length || source.length % 9 || source.length > 20000 * 9) throw new Error("Invalid object triangles");
-    for (const value of source) if (!Number.isFinite(value) || Math.abs(value) > 1e9) throw new Error("Invalid object coordinate");
-    for (let i = 0; i < source.length; i += 9) {
-      const ax = source[i + 3] - source[i], ay = source[i + 4] - source[i + 1], az = source[i + 5] - source[i + 2];
-      const bx = source[i + 6] - source[i], by = source[i + 7] - source[i + 1], bz = source[i + 8] - source[i + 2];
-      if (![ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx].some((value) => value !== 0)) throw new Error("Object contains a degenerate triangle");
-    }
-    const position = vector(candidate.position, "position"), rotation = vector(candidate.rotation, "rotation"), scale = vector(candidate.scale, "scale");
-    if (scale.some((value) => value < 1e-6 || !Number.isFinite(Math.fround(value)))) throw new Error("Scale must be at least 0.000001 and renderable");
-    if (!validPlacementOrigin(position) || rotation.some((value) => Math.abs(value) > Math.PI * 100)) throw new Error("Position or rotation is too large");
+    const { source, position, rotation, scale } = validatedCandidate(candidate);
     if (!Array.isArray(bounds) || bounds.length !== 4 || !bounds.every(Number.isFinite) || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new Error("Valid placement region bounds are required");
     const transformed = transformedPositions(source, rotation, scale, position), worldBounds = transformed.bounds;
     const box = [worldBounds.min[0], worldBounds.min[2], worldBounds.max[0], worldBounds.max[2]];

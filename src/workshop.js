@@ -4,9 +4,10 @@ import { convertLargeSTL } from "./stl-large-file.js";
 import { createFinishGallery, createSTLDesignPicker } from "./stl-finish-gallery.js";
 import { createSTLEditorPreview } from "./stl-editor-preview.js";
 import { createSTLThumbnailRenderer } from "./stl-thumbnail.js";
-import { validatePlacement } from "./placement.js";
+import { freePlacement } from "./placement.js";
+import { stlTarget } from "./stl-target.js";
 import { workshopAccess, canEditWorkshopObject, createWorkshopScope, safeWorkshopTransform,
-  sharedObjectOverlap, nearbyCreations } from "./workshop-access.js";
+  nearbyCreations } from "./workshop-access.js";
 import "./workshop.css";
 import { stlColor, validSTLColor, describeWorkLocation, validExhibitText, exhibitTitle } from "./workshop-presentation.js";
 import { stlFinish, stlSurface, validSTLFinish, validSTLSurface } from "./stl-appearance.js";
@@ -56,7 +57,7 @@ async function digest(buffer) {
 // Preserve source PLATEAU; committed server meshes and a separate local draft
 // live in this group. Drafts never silently replace the authoritative world.
 export function createWorkshop(THREE, { scene, renderer, domElement, camera, schoolClient,
-  getEnvironment, getViewPosition, onChange = () => {}, onRequireLogin = () => {}, onStartPicking = () => {},
+  getPlacementSurfaces, getViewPosition, onChange = () => {}, onRequireLogin = () => {}, onStartPicking = () => {},
   isXR = () => false, getStation = () => null, onLocate = () => false }) {
   const group = new THREE.Group(); group.name = "student-creations"; scene.add(group);
   const dialog = document.querySelector("#workshop-dialog");
@@ -64,7 +65,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   const pickHint = document.querySelector("#ground-pick-hint");
   const pickCancel = document.querySelector("#ground-pick-cancel");
   const q = (id) => dialog.querySelector(`#${id}`);
-  const fields = ["x", "z", "scale", "rx", "ry", "rz"];
+  const fields = ["x", "height", "z", "scale", "rx", "ry", "rz"];
   const remote = new Map(), models = new Map(), loading = new Map(), failures = new Map();
   let lastView = null, viewCheck = 0;
   const thumbnails = new Map();
@@ -215,7 +216,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     else if (!item) hint = "作品を選ぶか、STLファイルを追加してください。";
     else if (!canChange(item)) hint = "ほかの人の作品です。作者だけが変更できます。";
     else if (invalidScaleFor === item) hint = "縮尺に0.000001以上の数値を入力してください。";
-    else if (disabledDraft) hint = draft.placementHint || "「地面を選んで移動」で、空いている場所を選んでください。";
+    else if (disabledDraft) hint = draft.placementHint || "「場所を選んで移動」で配置先を選んでください。";
     else if (kind === "create") hint = "未配置の作品です。今の見た目で、選んだ場所に置きます。";
     else if (kind === "paint") hint = "色と仕上げを、今の場所にある作品へ保存します。";
     else if (kind === "update") hint = "この作品の編集内容をワールドに保存します。";
@@ -271,11 +272,12 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     retry.hidden = !failures.size;
     q("workshop-status").hidden = messageIsHint && !failures.size;
     q("workshop-status").textContent = message + (failures.size ? ` ${failures.size}種類のSTLを表示できていません。「再読込」で再試行できます。` : "");
-    if (!item) { q("object-y").textContent = "作品を選んでください。配置先は実地形で検証します。"; return; }
+    if (!item) { q("object-y").textContent = "配置する作品を選んでください。"; return; }
     q("object-x").value = item.position[0].toFixed(2); q("object-z").value = item.position[2].toFixed(2);
+    q("object-height").value = item.position[1].toFixed(2);
     if (item !== typingScaleFor) q("object-scale").value = Number(item.scale[0].toPrecision(7));
     ["rx", "ry", "rz"].forEach((field, i) => { q(`object-${field}`).value = degrees(item.rotation[i]).toFixed(1); });
-    q("object-y").textContent = `底面の標高 ${item.position[1].toFixed(2)} m · ${item.triangles.toLocaleString()}三角形${canChange(item) ? "" : " · 他の人の作品（閲覧のみ）"}`;
+    q("object-y").textContent = `${item.triangles.toLocaleString()}三角形${canChange(item) ? "" : " · 他の人の作品（閲覧のみ）"}`;
   }
   function makeMesh(model, isDraft = false) {
     const material = new THREE.MeshStandardMaterial({ color: isDraft ? "#37a693" : "#488caa", roughness: 0.85,
@@ -453,14 +455,11 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     // Hundreds of peer poses per second must not rebuild every STL mesh/list.
     if (status.changed || !["pose", "participants", "worlds"].includes(event)) scheduleSync();
   }
-  function seedPosition() {
-    const point = getViewPosition(), bounds = getEnvironment()?.bounds;
-    if (!Array.isArray(bounds) || bounds.length !== 4) throw new Error("Verified terrain is unavailable");
-    return [Math.max(bounds[0] + 1, Math.min(bounds[2] - 1, point.x)), 0,
-      Math.max(bounds[1] + 1, Math.min(bounds[3] - 1, point.z))];
+  function targetOnRay(raycaster) {
+    return stlTarget(raycaster, [...getPlacementSurfaces(), group]);
   }
   function createDraft(asset, model) {
-    const seed = seedPosition();
+    const point = getViewPosition(), seed = [point.x, point.y, point.z];
     clearDraft();
     const extent = Math.max(...model.bounds.max.map((v, i) => v - model.bounds.min[i]));
     const factor = asset.units === "mm" ? 0.001 : asset.units === "m" ? 1 : 10 / extent;
@@ -485,7 +484,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     item.mesh.visible = false;
     displayAppearance(draft); applyTransform(draft.mesh, draft); return draft;
   }
-  function previewDraft({ position = draft?.position, rotation = draft?.rotation, scale = draft?.scale } = {}) {
+  function previewDraft({ position = draft?.position, rotation = draft?.rotation, scale = draft?.scale, onSurface = false } = {}) {
     clearTimeout(scaleValidationTimer);
     if (!draft || !requireAccess(false)) return { valid: false };
     if (!safeWorkshopTransform({ position, rotation, scale })) {
@@ -495,9 +494,11 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
       renderList(); return { valid: false };
     }
     const candidate={ positions: draft.positions, position, rotation, scale };
-    const result = validatePlacement(candidate, getEnvironment(candidate));
-    if (result.valid && (state.objects ?? []).some((object) => object.id !== draft.baseId && sharedObjectOverlap(result.bounds, object))) {
-      result.valid = false; result.error = "object_overlap";
+    let result = freePlacement(candidate);
+    if (result.valid && onSurface && result.bounds.min[1] !== position[1]) {
+      // A rotation can move the lowest vertex below the local origin.
+      const offset = position[1] - result.bounds.min[1];
+      result = freePlacement({ ...candidate, position: [position[0], position[1] + offset, position[2]] });
     }
     draft.position = result.position ?? [...position]; draft.rotation = [...rotation]; draft.scale = [...scale];
     draft.valid = result.valid; draft.bounds = result.bounds; applyTransform(draft.mesh, draft);
@@ -582,11 +583,11 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     if (selected !== id) clearDraft(); selected = id; renderList();
     setMessage(canChange(item) ? "自分の作品を選びました。" : "他の人の作品を選びました。", { coveredByHint: true }); return true;
   }
-  function moveSelected(position) {
+  function moveSelected(position, onSurface = false) {
     if (!requireAccess() || busy() || !canChange(selectedItem())) return { valid: false };
-    if (!beginDraft()) return { valid: false }; return previewDraft({ position });
+    if (!beginDraft()) return { valid: false }; return previewDraft({ position, onSurface });
   }
-  function adjustSelected({ axis, radians: amount, rotationAxis, rotationDelta, scaleFactor, position = draft?.position } = {}) {
+  function adjustSelected({ axis, radians: amount, rotationAxis, rotationDelta, scaleFactor, position = draft?.position, onSurface = false } = {}) {
     if (!requireAccess() || busy() || !canChange(selectedItem()) || !beginDraft()) return { valid: false };
     const rotation = [...draft.rotation], scale = [...draft.scale];
     const selectedAxis = axis ?? rotationAxis, delta = amount ?? rotationDelta;
@@ -603,7 +604,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
         scale[index]=value<1e-6 && value>=1e-6*(1-tolerance) ? 1e-6 : value;
       }
     }
-    return previewDraft({ rotation, scale, position });
+    return previewDraft({ rotation, scale, position, onSurface });
   }
   async function commitSelected() {
     if (!requireAccess() || busy() || !draft || !canChange(draft) || invalidScaleFor === draft || !previewDraft().valid) return false;
@@ -620,7 +621,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
       const ack = await schoolClient.editObject(item.baseId ? "object.update" : "object.create", {
         id: item.id, ...(item.baseId ? {} : { assetId: item.assetId }),
         title: item.title ?? "", description: item.description ?? "",
-        position: [...item.position], rotation: [...item.rotation], scale: [...item.scale], color: stlColor(item.color),
+        placementMode: "free", position: [...item.position], rotation: [...item.rotation], scale: [...item.scale], color: stlColor(item.color),
         finish: stlFinish(item.finish), surface: stlSurface(item.surface) });
       if (!accepts(token)) return false;
       // Only the server broadcast becomes committed, never the local preview.
@@ -656,7 +657,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
       await schoolClient.editObject("object.delete",{id:item.id});
       if(!accepts(token)) return false;
       clearDraft(); draft=held; selected=held.id; adopted=true; syncObjects();
-      setMessage("見た目・大きさ・回転を保って手に持ちました。地面をねらい、右クリックで置き直してください。再配置するまでは下書きです。");
+      setMessage("見た目・大きさ・回転を保って手に持ちました。置きたい場所をねらい、右クリックで置き直してください。");
       return true;
     } catch(error) { if(accepts(token)) setMessage(`回収できませんでした：${explainError(error)}`); return false; }
     finally { if(!adopted)disposeMesh(held.mesh); if(operation===marker)operation=null; renderList();onChange(); }
@@ -798,7 +799,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     // the latest size after scrubbing pauses. A save always checks synchronously.
     clearTimeout(scaleValidationTimer);
     draft.scale = scale; draft.valid = false; draft.bounds = null;
-    draft.placementHint = "地面や周りの作品との重なりを確認しています。";
+    draft.placementHint = "作品の大きさを計算しています。";
     applyTransform(draft.mesh, draft);
     setMessage(draft.placementHint, { coveredByHint: true });
     renderList();
@@ -858,7 +859,8 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     if (!Number.isFinite(value)) { setMessage("数値を入力してください。"); renderList(); return; }
     if (!beginDraft()) return;
     const position = [...draft.position], rotation = [...draft.rotation];
-    if (field === "x" || field === "z") position[field === "x" ? 0 : 2] = value;
+    const axis = ["x", "height", "z"].indexOf(field);
+    if (axis >= 0) position[axis] = value;
     else rotation[["rx", "ry", "rz"].indexOf(field)] = radians(value);
     previewDraft({ position, rotation });
   });
@@ -899,7 +901,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
     onStartPicking();
     dialog.close();
     domElement.style.cursor = "crosshair";
-    pickHint.textContent = "作品を置きたい地面を選んでください。";
+    pickHint.textContent = "置きたい面を選んでください。空を選ぶと、視点から5m先に置きます。";
     pickControls.hidden = false;
     pickCancel.focus({ preventScroll: true });
   };
@@ -914,12 +916,16 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   const onCanvasClick = (event) => {
     if (!picking || !requireAccess(false) || busy() || isXR()) return;
     const rect = domElement.getBoundingClientRect();
+    if (![event.clientX, event.clientY].every(Number.isFinite) || !rect.width || !rect.height ||
+        event.clientX < rect.left || event.clientX > rect.left + rect.width ||
+        event.clientY < rect.top || event.clientY > rect.top + rect.height) return;
+    camera.updateWorldMatrix(true, false);
+    ray.far = camera.far;
     ray.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
       -(event.clientY - rect.top) / rect.height * 2 + 1), camera);
-    const hit = ray.intersectObjects(getEnvironment().terrainMeshes ?? [], false)[0];
-    if (!hit) { pickHint.textContent = "地面が見つかりません。街の地面をもう一度選んでください。"; return; }
+    const hit = targetOnRay(ray);
     returnToEditor();
-    moveSelected([hit.point.x, hit.point.y, hit.point.z]);
+    moveSelected(hit.point.toArray(), Boolean(hit.object));
   };
   const onEscape = (event) => {
     if (!picking || event.key !== "Escape" && event.code !== "Escape") return;
@@ -930,7 +936,7 @@ export function createWorkshop(THREE, { scene, renderer, domElement, camera, sch
   q("workshop-close").onclick = () => dialog.close(); document.querySelector("#open-workshop").onclick = open;
   const unsubscribe = schoolClient?.subscribe(onState) ?? (() => {});
   onState(schoolClient?.getState() ?? {}); renderList();
-  return { group, open, updateView, importFiles, useAsset, selectObject, cycleOwnAsset, moveSelected, adjustSelected,
+  return { group, open, updateView, targetOnRay, importFiles, useAsset, selectObject, cycleOwnAsset, moveSelected, adjustSelected,
     commitSelected, removeSelected, retrieveSelected, cancelDraft, retryAssets, paintSelected, locateSelected, locateObject, describeSelected,
     // Rendering-only handle: avoid cloning the full classroom every frame.
     // Editing an existing placement is not holding a new inventory item.

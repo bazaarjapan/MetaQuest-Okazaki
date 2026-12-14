@@ -5,9 +5,9 @@ import { workshopAccess, canEditWorkshopObject, createWorkshopScope, safeWorksho
 import * as THREE from "three";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
-const compiled = await build({ stdin: { contents: 'export { createWorkshop } from "./src/workshop.js"; export { createSurfaceIndex } from "./src/placement.js";', resolveDir: fileURLToPath(new URL("../", import.meta.url)) },
+const compiled = await build({ stdin: { contents: 'export { createWorkshop } from "./src/workshop.js";', resolveDir: fileURLToPath(new URL("../", import.meta.url)) },
   bundle: true, write: false, format: "esm", platform: "node", loader: { ".css": "empty" } });
-const { createWorkshop, createSurfaceIndex } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
+const { createWorkshop } = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].text).toString("base64")}`);
 const connected = () => ({ user: { id: "user-a" }, world: { id: "world-a" }, connection: "connected" });
 test("guests, disconnected users and not-joined users cannot edit", () => {
   for (const state of [{}, { user: { id: "u" } }, { world: { id: "w" }, connection: "connected" },
@@ -80,7 +80,7 @@ class Element {
 const source = new TextEncoder().encode("solid part\nfacet normal 0 1 0\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 0 1\nendloop\nendfacet\nendsolid part").buffer;
 async function fixture(t, initial = connected(), stl = source, triangles = 1) {
   const ids = ["workshop-dialog", "workshop-status", "workshop-save-hint", "workshop-list", "stl-files", "stl-up", "stl-units", "object-x", "object-z", "object-scale", "object-rx", "object-ry", "object-rz", "object-y", "object-pick", "object-remove", "object-apply", "workshop-close", "open-workshop", "canvas-hint"];
-  ids.push("exhibit-title", "exhibit-description", "exhibit-save", "exhibit-author", "object-color", "object-finish", "object-surface", "object-locate", "object-location", "object-name");
+  ids.push("object-height", "exhibit-title", "exhibit-description", "exhibit-save", "exhibit-author", "object-color", "object-finish", "object-surface", "object-locate", "object-location", "object-name");
   ids.push("stl-editor-preview", "stl-editor-canvas", "stl-editor-dimensions", "stl-design-picker", "ground-pick-controls", "ground-pick-hint", "ground-pick-cancel");
   const registry = new Map(ids.map((id) => [id, new Element()])); registry.get("workshop-dialog").registry = registry;
   const designTabs = new Element(), designSamples = new Element();
@@ -117,12 +117,11 @@ async function fixture(t, initial = connected(), stl = source, triangles = 1) {
     emit: (event = "state") => listener?.(structuredClone(state), event),
     replace: (next, event) => { state = { assets: [], objects: [], ...next }; client.emit(event); },
   };
-  const ground = createSurfaceIndex(new Float32Array([-50,5,-50, 50,5,-50, 50,5,50, -50,5,-50, 50,5,50, -50,5,50]));
   const scene = new THREE.Scene();
   const canvas = new Element(), camera = new THREE.PerspectiveCamera(), terrainMeshes = [];
   canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 });
   const workshop = createWorkshop(THREE, { scene, camera, domElement: canvas, schoolClient: client,
-    getEnvironment: () => { calls.environment++; return { terrain: ground, terrainMeshes, obstacles: [], bounds: [-50,-50,50,50] }; }, getViewPosition: () => ({ x: 2, y: 5, z: 2 }),
+    getPlacementSurfaces: () => { calls.environment++; return terrainMeshes; }, getViewPosition: () => ({ x: 2, y: 5, z: 2 }),
     onStartPicking: () => { calls.groundPicks = (calls.groundPicks ?? 0) + 1; },
     onRequireLogin: () => { calls.login++; }, onLocate: item => { calls.located = item; return true; } });
   t.after(() => { workshop.destroy(); Object.assign(globalThis, saved); });
@@ -311,9 +310,11 @@ test("combined wheel transform validates the new position and scale together bef
   const f=await fixture(t);await f.workshop.importFiles([f.file()]);
   assert.equal(f.workshop.adjustSelected({scaleFactor:2,position:[10,99,10]}).valid,true);
   assert.deepEqual(f.workshop.getState().current.scale,[2,2,2]);
-  assert.ok(f.workshop.getState().current.position.every((v,i)=>Math.abs(v-[10,5,10][i])<1e-10));
+  assert.deepEqual(f.workshop.getState().current.position,[10,99,10]);
   assert.equal(f.calls.edits,0);assert.equal(await f.workshop.commitSelected(),true);
-  assert.deepEqual(f.state().objects[0].scale,[2,2,2]);assert.ok(f.state().objects[0].position.every((v,i)=>Math.abs(v-[10,5,10][i])<1e-10));
+  assert.deepEqual(f.state().objects[0].scale,[2,2,2]);
+  assert.deepEqual(f.state().objects[0].position,[10,99,10]);
+  assert.equal(f.state().objects[0].placementMode,"free");
 });
 
 test("typing scale previews the real mesh, preserves incomplete input across sync, and saves only a valid draft", async t => {
@@ -355,7 +356,7 @@ test("footer routes valid placement, appearance-only save, and combined edits wi
   selectFinish("galaxy");
   assert.equal(f.workshop.getHeldDraft().userData.stlFinish, "galaxy");
   assert.deepEqual(f.calls.editTypes, []);
-  f.workshop.moveSelected([200,0,200]);
+  f.workshop.moveSelected([Infinity,0,200]);
   assert.equal(apply.disabled, true); assert.match(hint.textContent, /範囲/);
   assert.equal(el("workshop-status").hidden, true, "the invalid cause is shown once at the action");
   apply.onclick(); assert.equal(f.calls.edits, 0);
@@ -411,8 +412,8 @@ test("unsaved finish stays on a held draft when the dialog closes to choose grou
   const controls = f.registry.get("ground-pick-controls"), dialog = f.registry.get("workshop-dialog");
   assert.equal(controls.hidden, false);
   f.canvas.dispatch("click", { clientX: 50, clientY: 50 });
-  assert.match(f.registry.get("ground-pick-hint").textContent, /もう一度/);
-  assert.equal(f.workshop.isPicking(), true);
+  assert.deepEqual(f.workshop.getState().current.position, [0,0,-5], "empty ray selects a point five metres away");
+  f.registry.get("object-pick").onclick();
   f.camera.position.set(9, 12, 9); f.camera.lookAt(9, 5, 9); f.camera.updateMatrixWorld();
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshBasicMaterial());
   mesh.rotation.x = -Math.PI / 2; mesh.position.y = 5; mesh.updateMatrixWorld();
@@ -420,6 +421,10 @@ test("unsaved finish stays on a held draft when the dialog closes to choose grou
   f.canvas.dispatch("click", { clientX: 50, clientY: 50 });
   assert.equal(controls.hidden, true); assert.equal(f.workshop.isPicking(), false); assert.equal(dialog.open, true);
   assert.ok(Math.abs(f.workshop.getState().current.position[0] - 9) < .001);
+  assert.ok(Math.abs(f.workshop.getState().current.position[1] - 5) < .001);
+  const height = f.registry.get("object-height");
+  height.value = "138.25"; height.dispatch("change");
+  assert.equal(f.workshop.getState().current.position[1], 138.25);
   assert.deepEqual(f.calls.editTypes, []);
   assert.equal(f.workshop.getHeldDraft().userData.stlFinish, "circuit");
   assert.equal(await f.workshop.commitSelected(), true);
@@ -482,7 +487,7 @@ test("scale scrubbing preserves clicks, works at millimetre scale, and ignores c
   assert.equal(f.workshop.getState().current.committed, true);
 });
 
-test("large STL size previews coalesce terrain checks, validate on save and discard stale validations", async t => {
+test("large STL size previews coalesce geometry checks and can save without terrain", async t => {
   const facet = new TextDecoder().decode(source).match(/facet normal[\s\S]*?endfacet/)[0];
   const stl = new TextEncoder().encode("solid mesh\n" + (facet + "\n").repeat(2000) + "endsolid mesh").buffer;
   const f = await fixture(t, connected(), stl, 2000); await f.workshop.importFiles([f.file()]);
@@ -493,13 +498,13 @@ test("large STL size previews coalesce terrain checks, validate on save and disc
   assert.equal(f.calls.environment, checks);
   assert.equal(f.registry.get("object-apply").disabled, true);
   await f.settle(() => f.workshop.getState().current.valid);
-  assert.equal(f.calls.environment, checks + 1);
+  assert.equal(f.calls.environment, checks);
   type(5); assert.equal(await f.workshop.commitSelected(), true); await f.settle();
-  assert.equal(f.calls.environment, checks + 2);
+  assert.equal(f.calls.environment, checks);
   assert.deepEqual(f.state().objects[0].scale, [5,5,5]);
   type(2); f.workshop.cancelDraft();
   await new Promise(resolve => setTimeout(resolve, 200));
-  assert.equal(f.calls.environment, checks + 2);
+  assert.equal(f.calls.environment, checks);
   assert.equal(f.workshop.getState().current.committed, true);
 });
 

@@ -1,4 +1,4 @@
-import { validatePlacement, validPlacementOrigin } from "../src/placement.js";
+import { freePlacement, validatePlacement, validFreePlacementOrigin, validPlacementOrigin } from "../src/placement.js";
 import { LIMITS, SchoolError, fail, json, publicAvatar, sha256, validId } from "./school-common.mjs";
 import { all, assetPublic, authorizeRoomSession, first, getAsset, worldPublic } from "./school-store.mjs";
 import { readAssetModel } from "./school-assets.mjs";
@@ -34,7 +34,8 @@ export function validatePose(value) {
     ...(value.animation === undefined ? {} : { animation: value.animation }) };
 }
 export function validateTransform(value) {
-  if (!validPlacementOrigin(value.position)) fail(400, "invalid_position");
+  const validOrigin = value.placementMode === "free" ? validFreePlacementOrigin : validPlacementOrigin;
+  if (!validOrigin(value.position)) fail(400, "invalid_position");
   const scale = vector(value.scale, 0.000001, Infinity, "scale");
   if (!scale.every(v => Number.isFinite(Math.fround(v)))) fail(400, "invalid_scale");
   return {
@@ -487,14 +488,14 @@ export class SchoolRoom {
     try{
       // Remote elevation I/O must not occupy the classroom mutation queue.
       // Other users' pose, heartbeat, close and restore events remain live.
-      const environment=await this.loadPlacement(candidate);
+      const environment = value.placementMode === "free" ? undefined : await this.loadPlacement(candidate);
       await this.serial(async()=>{
         await this.recoverRestore();
         if(this.sessions.get(socket)!==attachment||socket.readyState!==1)fail(401,'login_required');
         const {session,world}=await authorizeRoomSession(this.env.DB,this.state.worldId,attachment.sessionHash,Math.floor(this.now()/1000));
         if(session.id!==userId)fail(401,'login_required');
         if(value.revision!==this.state.revision||restoreCommit!==this.poseRestoreCommit())fail(409,'stale_revision');
-        // applyEdit rechecks current asset ownership, limits and all overlaps.
+        // applyEdit rechecks the current asset, ownership and placement rules.
         await this.commitEdit(socket,value,session,world,fingerprint,environment);
       });
     }catch(error){
@@ -568,9 +569,10 @@ export class SchoolRoom {
     if (asset.owner_id !== session.id) fail(403, "asset_owner_required");
     const transform = validateTransform(value), model = await this.model(asset);
     const candidate={ positions: model.positions, ...transform };
-    const placement = validatePlacement(candidate, { ...environment, obstacles: [] });
+    const free = value.placementMode === "free";
+    const placement = free ? freePlacement(candidate) : validatePlacement(candidate, { ...environment, obstacles: [] });
     if (!placement.valid) fail(409, "invalid_placement", placement.error);
-    if (this.state.objects.some((object) => object.id !== current?.id && overlaps(placement.bounds, object.bounds))) fail(409, "object_overlap");
+    if (!free && this.state.objects.some((object) => object.id !== current?.id && overlaps(placement.bounds, object.bounds))) fail(409, "object_overlap");
     const object = { id: current?.id ?? value.id ?? crypto.randomUUID(), ownerId: session.id, assetId,
       name: asset.name, ...appearance, position: [...placement.position], rotation: transform.rotation, scale: transform.scale,
       bounds: placement.bounds, triangles: asset.triangles,

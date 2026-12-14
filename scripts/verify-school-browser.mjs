@@ -72,7 +72,7 @@ async function browserScript(session, path) {
   for (const item of result.results ?? Object.entries(result.checks).map(([name,ok])=>({name,ok}))) check(`${path}: ${item.name}`, item.ok);
 }
 async function transform(session, location, rotation = [0.3,0.5,0.2], scale = 0.5) {
-  const values = { x: location[0], z: location[2], rx: rotation[0]*180/Math.PI,
+  const values = { x: location[0], height: location[1], z: location[2], rx: rotation[0]*180/Math.PI,
     ry: rotation[1]*180/Math.PI, rz: rotation[2]*180/Math.PI, scale };
   await evaluate(session, `(()=>{for(const [key,value] of Object.entries(${JSON.stringify(values)})){
     const input=document.querySelector('#object-'+key);input.value=value;
@@ -137,13 +137,17 @@ try {
   await browser(student, "upload", "#stl-files", fixtures.cubeFile, secondFile);
   await wait(student, "window.__okazaki.getState().workshop.ownAssets.length===2 && !window.__okazaki.getState().workshop.busy");
   check("multiple real STL uploaded to private R2, not yet placed", (await state(student)).school.assets.length === 2 && (await state(student)).school.objects.length === 0);
-  await transform(student, fixtures.cube.groundPositions[0].position); check("all-axis rotation+scale draft validates actual PLATEAU empty ground", (await state(student)).workshop.current.valid);
+  const floating = [fixtures.cube.groundPositions[0].position[0], 150, fixtures.cube.groundPositions[0].position[2]];
+  await transform(student, floating);
+  check("student can preview a rotated work at the chosen height", (await state(student)).workshop.current.valid);
   await click(student, "#object-apply"); await wait(student, "window.__okazaki.getState().workshop.committed===1");
-  check("server ACK commits rotated own STL with real terrain height", (await state(student)).school.objects[0].position[1] > 0 && (await state(student)).school.objects[0].rotation.every(v=>Math.abs(v)>0.1));
+  check("server ACK keeps chosen height and rotation", (await state(student)).school.objects[0].position[1] === floating[1] && (await state(student)).school.objects[0].rotation.every(v=>Math.abs(v)>0.1));
   await click(student, "#object-reuse"); await wait(student, "!!window.__okazaki.getState().workshop.current && !window.__okazaki.getState().workshop.busy");
-  await transform(student, fixtures.cube.groundPositions[1].position, [0,0,0], 1); await click(student, "#object-apply"); await wait(student, "window.__okazaki.getState().workshop.committed===2");
+  await transform(student, floating, [0,0,0], 1); await click(student, "#object-apply"); await wait(student, "window.__okazaki.getState().workshop.committed===2");
   check("saved asset reused without extra upload", (await state(student)).school.assets.length === 2);
   await wait(teacher, "window.__okazaki.getState().workshop.committed===2");
+  check("both overlapping works render at the selected coordinates for the teacher",
+    (await state(teacher)).workshop.objects.every(o => o.position.every((v,i) => Math.abs(v-floating[i]) < .001)));
   check("peer metadata and both meshes rendered in teacher browser", (await state(teacher)).school.assets.length === 2 && !(await state(teacher)).workshop.assetFailures);
   const original = (await state(student)).school.objects.map(o=>({id:o.id,position:o.position,rotation:o.rotation,scale:o.scale}));
   await click(teacher, "#open-workshop");
@@ -155,6 +159,7 @@ try {
   check("reload preserves Google-sub based identity/avatar, no auto activity", (await state(student)).school.user.id === fixtures.student.id && (await state(student)).school.user.name === "検証アバター" && !(await state(student)).school.world);
   await click(student, "#login-gate button"); await click(student, "#school-world-open"); await wait(student, "window.__okazaki.getState().workshop.committed===2"); await click(student, "#school-close");
   check("rejoin restores owned assets and objects", (await state(student)).workshop.ownAssets.length === 2 && (await state(student)).school.objects.every(o=>o.ownerId===fixtures.student.id));
+  check("rejoining preserves floating placements", (await state(student)).school.objects.every(o => o.position.every((v,i) => Math.abs(v-floating[i]) < .001)));
   await click(student, "#open-workshop"); await browser(student, "select", "#workshop-list", original[0].id);
   await transform(student, fixtures.cube.groundPositions[2].position, [0,0,0], 0.8); await click(student, "#object-apply"); await wait(student, "window.__okazaki.getState().school.revision>2");
   check("owner edits existing server object", (await state(student)).school.objects.some(o=>o.id===original[0].id && Math.abs(o.position[0]-fixtures.cube.groundPositions[2].position[0])<0.001));

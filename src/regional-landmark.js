@@ -93,6 +93,7 @@ export function createRegionalLandmark(scene, {
           !validDimensions(dimensions))
         throw Error("Unexpected landmark model bounds or mesh budget");
       loaded.name = name;
+      loaded.userData.stlPlacementSurface = true;
       loaded.position.fromArray(position);
       loaded.rotation.y = yaw;
       loaded.visible = false;

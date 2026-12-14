@@ -10,7 +10,7 @@ const buttonDefinitions = Object.freeze([
     { action: `rotate-${axis}+`, label: "+15°", x: 184 + i * 328, y: 226, w: 146, h: 58, needs: "selection" }]),
   { action: "scale-", label: "縮小 ×0.9", x: 24, y: 304, w: 248, h: 62, needs: "selection" },
   { action: "scale+", label: "拡大 ×1.1", x: 288, y: 304, w: 248, h: 62, needs: "selection" },
-  { action: "pick", label: "地面を指して配置", x: 552, y: 304, w: 448, h: 62, needs: "selection" },
+  { action: "pick", label: "場所を指して配置", x: 552, y: 304, w: 448, h: 62, needs: "selection" },
   { action: "commit", label: "配置を確定・共有", x: 24, y: 386, w: 480, h: 70, needs: "valid" },
   { action: "cancel", label: "下書きを取消", x: 520, y: 386, w: 480, h: 70, needs: "selection" },
 ]);
@@ -129,7 +129,7 @@ export function createVRWorkshop(THREE, { camera, workshop, client, onShadowChan
     c.font = "23px sans-serif"; c.fillStyle = "#bdd5e3";
     const status = state.allowed ?
       state.pending || state.workshopState.busy ? "通信・確認中…" :
-        state.picking ? "左右どちらかのトリガーで地面を選択 → 確定" : "左右どちらかのトリガーでボタンを選択" :
+        state.picking ? "トリガーで場所を選択 · 空を指すと5m先" : "左右どちらかのトリガーでボタンを選択" :
       !state.clientState?.user ? "作品配置は2D画面でログイン・教室参加" :
         state.clientState?.connection !== "connected" && state.clientState?.world ? "再接続待ち・作品の編集は停止しています" :
           "2D画面で先生の参加コードを入力してください";
@@ -150,7 +150,7 @@ export function createVRWorkshop(THREE, { camera, workshop, client, onShadowChan
         c.beginPath(); c.roundRect(button.x, button.y, button.w, button.h, 12); c.fill();
         c.strokeStyle = enabled && hover === button.action ? "white" : "#476374"; c.lineWidth = 2; c.stroke();
         c.fillStyle = enabled ? "white" : "#6d8795"; c.font = "bold 27px sans-serif";
-        c.fillText(button.action === "pick" && state.picking ? "地面選択を取消" : button.label,
+        c.fillText(button.action === "pick" && state.picking ? "場所選択を取消" : button.label,
           button.x + button.w / 2, button.y + button.h / 2 + 9, button.w - 20);
       }
     } else {

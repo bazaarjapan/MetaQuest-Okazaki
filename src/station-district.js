@@ -84,6 +84,7 @@ async function parseModel(bytes) {
 export function createStationDistrict(scene, { fetchImpl = fetch, parse = parseModel, hasBuilding = () => false, onShadowChange = () => {} } = {}) {
   const group = new Group();
   group.name = "station-district";
+  group.userData.stlPlacementSurface = true;
   scene.add(group);
   const resident = new Map(), loading = new Map(), retryAfter = new Map();
   const matrix = new Matrix4(), frusta = [new Frustum(), new Frustum()];
