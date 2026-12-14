@@ -70,7 +70,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   domElement, getControls = () => null, avatar = null, constrainPosition = null,
   groundHeight = () => null, cameraGroundHeight = groundHeight, cameraObstacles = () => [], documentTarget = globalThis.document,
   windowTarget = globalThis.window, initialView = "back", now = () => globalThis.performance?.now?.() ?? Date.now(),
-  onChange = () => {}, onFlightClick = () => {}, getPointerContext = () => null,
+  onChange = () => {}, onMovementInput = () => {}, onFlightClick = () => {}, getPointerContext = () => null,
   onPointerActivate = () => {} } = {}) {
   if (!camera?.isCamera) throw new TypeError("Creative controls require a Three.js camera");
   const anchor = new THREE.Vector3();
@@ -185,6 +185,15 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     }
     updateAvatar();
   }
+  function followAccountPose(pose) {
+    anchor.fromArray(pose.position); anchor.y -= creativeConfig.eyeHeight;
+    yaw = pose.yaw;
+    verticalVelocity = 0;
+    if (!keys.has("KeyZ")) { wingFlight = false; wingSpeed = 0; }
+    animation = pose.animation ?? "idle";
+    moving = animation !== "idle";
+    renderView();
+  }
   function syncFromCamera({ firstPerson = false, preset = false } = {}) {
     if (disposed || xr || suspendedXR) return;
     sightseeing = preset;
@@ -235,6 +244,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     event.preventDefault?.();
     if (event.repeat || keys.has(event.code)) return;
     keys.add(event.code);
+    onMovementInput();
     if (event.code === "KeyX") { clearInput(); flying = true; notify(); return; }
     if (event.code === "KeyZ") {
       if (!wingFlight) { wingSpeed = wingConfig.launchSpeed; lastSpace = -Infinity; fastClimb = false; }
@@ -280,6 +290,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   }
   function rotateMouse(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x || y) onMovementInput();
     yaw -= Math.max(-1000, Math.min(1000, x)) * creativeConfig.mouseSensitivity;
     pitch = Math.max(-Math.PI * 0.49, Math.min(Math.PI * 0.49,
       pitch - Math.max(-1000, Math.min(1000, y)) * creativeConfig.mouseSensitivity));
@@ -347,6 +358,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     const before = [...touchPointers.values()], previous = touchPointers.get(event.pointerId);
     touchPointers.set(event.pointerId, [event.clientX, event.clientY]);
     if (touchPointers.size === 1) {
+      if (event.clientX !== previous[0] || event.clientY !== previous[1]) onMovementInput();
       yaw -= (event.clientX - previous[0]) * .005;
       pitch = Math.max(-Math.PI * .49, Math.min(Math.PI * .49, pitch - (event.clientY - previous[1]) * .005));
       roll = 0;
@@ -380,7 +392,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
       if (previousActive || keys.size || xr || blocked) clearInput({ release: true });
       // DEM may arrive after a teleport or while the menu is open. An upward
       // safety correction is not input and must not resume walking or flight.
-      if(options.grounding&&mode==='creative'&&!xr&&!suspendedXR) {
+      if(options.grounding&&!options.following&&mode==='creative'&&!xr&&!suspendedXR) {
         let floor;try{floor=groundHeight(anchor.x,anchor.z);}catch{}
         if(Number.isFinite(floor)&&typeof floor==='number'&&anchor.y<floor){anchor.y=floor;verticalVelocity=0;renderView();}
       }
@@ -396,6 +408,7 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
     if (controls) controls.enabled = false;
     const duration = Number.isFinite(dt) ? Math.max(0, Math.min(maxMovementFrameSeconds, dt)) : 0;
     elapsed += duration;
+    if (options.following) { updateAvatar(); return; }
     // Keep gravity, landing and terrain sampling at the existing 50 ms limit.
     // Third-person camera collision and avatar drawing run once per display frame.
     const steps = Math.max(1, Math.ceil(duration / 0.05));
@@ -536,5 +549,5 @@ export function createCreativeControls(THREE, { camera, rig = camera?.parent,
   listen(domElement, "click", requestPointer);
   adopt(worldView());
   return { setMode, step, handleKeyDown, handleKeyUp, handleMouseMove,
-    clearInput, cycleView, syncFromCamera, captureForXR, restoreAfterXR, getState, dispose };
+    clearInput, cycleView, followAccountPose, syncFromCamera, captureForXR, restoreAfterXR, getState, dispose };
 }

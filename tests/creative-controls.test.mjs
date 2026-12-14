@@ -57,6 +57,29 @@ test("world keyboard yields to IME, text entry and existing shortcut handlers", 
   f.control.dispose();
 });
 
+test("a shared pose moves the third-person player without changing view or pushing an idle PC to local terrain", () => {
+  let inputs = 0;
+  const f = fixture({ groundHeight: () => 100, onMovementInput: () => inputs++ });
+  f.enable();
+  const view = f.control.getState().viewMode;
+  f.control.followAccountPose({ position:[85,20,-32], yaw:1.2, animation:"walk" });
+  f.control.step(.1, { enabled:true, grounding:true, following:true });
+  let moved = f.control.getState();
+  assert.deepEqual(moved.eye, [85,20,-32]);
+  assert.equal(moved.yaw, 1.2);
+  assert.equal(moved.viewMode, view);
+  assert.equal(inputs, 0);
+  f.key("KeyW");
+  assert.equal(inputs, 1);
+  f.control.followAccountPose({ position:[90,105,-32], yaw:0, animation:"walk" });
+  assert.ok(f.control.getState().pressedKeys.includes("KeyW"));
+  f.control.step(.1, { enabled:true });
+  moved = f.control.getState();
+  assert.equal(moved.eye[0], 90);
+  assert.ok(moved.eye[2] < -32);
+  f.control.dispose();
+});
+
 test("creative WASD can use a key from a former button when the scene has taken focus", () => {
   const f = fixture(), button = { matches: selector => selector === "button" };
   f.enable();

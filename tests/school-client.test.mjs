@@ -340,6 +340,48 @@ test("participant single pose deltas merge into full roster and only full WS sta
   ws.message({ type: "state", ...snapshot(WORLD, 1) }); assert.equal(h.client.getState().snapshotSeq, sequence + 1);
   h.client.destroy();
 });
+test("shared-account movement adopts another PC's accepted pose, filters own echoes and rebases stale writers", async () => {
+  const h = harness(); await h.join();
+  const ws = h.sockets[0], follows = [];
+  h.client.subscribe((state, event, id, follow) => {
+    if (event === "pose" && follow) follows.push(state.participants.find(p => p.id === id).position);
+  });
+  const room = (count, version = 0) => ws.message({ type:"state", ...snapshot(), selfConnectionId: ASSET,
+    participants: [{ ...USER, userId:USER.id, position:[1,20,3], yaw:0, connectionCount:count, poseVersion:version }] });
+  const broadcast = (sourceConnectionId, poseVersion, x, correction = false) => ws.message({ type:"pose", sourceConnectionId, correction,
+    participant:{ ...USER, userId:USER.id, position:[x,20,3], yaw:0, poseVersion } });
+  const send = (x, animation = "idle") => h.client.sendPose({ position:[x,20,3], yaw:0, animation });
+
+  room(2, 6);
+  assert.equal(send(1 + 1e-12), false, "joining PC does not echo rounded snapshot coordinates");
+  broadcast(OTHER, 7, 8);
+  assert.deepEqual(follows, [[8,20,3]]);
+  assert.equal(h.client.getState().participants.length, 1);
+  assert.equal(h.client.getState().participants[0].connectionCount, 2);
+  assert.equal(send(8, "walk"), false, "following camera does not overwrite the sender's animation");
+  assert.equal(send(9), true);
+  assert.equal(ws.sent.at(-1).poseVersion, 7);
+  broadcast(ASSET, 8, 9);
+  assert.equal(follows.length, 1, "own echo cannot rewind prediction");
+  broadcast(OTHER, 7, 6);
+  assert.equal(follows.length, 1, "older movement cannot rewind an accepted pose");
+  broadcast(ASSET, 8, 9, true);
+  assert.deepEqual(follows.at(-1), [9,20,3]);
+  assert.equal(follows.length, 2, "stale sender must rebase even when it last wrote the accepted pose");
+  h.advance(125);
+  assert.equal(send(9), false);
+  assert.equal(send(10), true);
+  assert.equal(ws.sent.at(-1).poseVersion, 8);
+  const renamed = { ...USER, name:"新しい名前", color:"#abcdef", connectionCount:1 };
+  ws.message({ type:"participants", participants:[renamed] });
+  assert.equal(h.client.getState().user.name, renamed.name);
+  assert.equal(h.client.getState().user.id, USER.id);
+  room(1);
+  h.advance(125);
+  assert.equal(send(1), true, "single device retains its first post-restore pose");
+  h.client.destroy();
+});
+
 test("only changed poses send at up to 8Hz; idle heartbeat remains active until leaving", async () => {
   const h = harness(); await h.join();
   const pose = { position: [1, 2, 3], yaw: 0, animation: "walk" }, socket = h.sockets[0];

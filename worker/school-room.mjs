@@ -67,7 +67,15 @@ export class SchoolRoom {
     this.tail = Promise.resolve();
     for (const socket of ctx.getWebSockets()) {
       const attachment = socket.deserializeAttachment();
-      if (attachment?.userId && attachment.sessionHash && socket.readyState === 1) this.sessions.set(socket, attachment);
+      if (attachment?.userId && attachment.sessionHash && socket.readyState === 1) {
+        if (!attachment.connectionId) {
+          attachment.connectionId = crypto.randomUUID();
+          attachment.poseVersion = 0;
+          attachment.minPoseVersion = 0;
+          socket.serializeAttachment(attachment);
+        }
+        this.sessions.set(socket, attachment);
+      }
     }
     const initialize = async () => {
       this.state = await ctx.storage.get("world-state") ?? null;
@@ -109,7 +117,9 @@ export class SchoolRoom {
         if ((request.headers.get("Upgrade") ?? "").toLowerCase() !== "websocket") fail(426, "websocket_required");
         return await this.connect(caller);
       }
-      if (path === "/state" && request.method === "GET") return json(await this.snapshot(caller.world, caller.session));
+      if (path === "/state" && request.method === "GET") {
+        return json(await this.snapshot(caller.world, caller.session, caller.context.sessionHash));
+      }
       if (path === "/save" && request.method === "POST") return json(await this.save(caller));
       if (path === "/restore" && request.method === "POST") {
         const data = await request.json();
@@ -133,32 +143,56 @@ export class SchoolRoom {
     const capacity = caller.world.id === CLASSROOM_ID ? LIMITS.classroomParticipants : LIMITS.participants;
     // The initial snapshot also checks every session. Only do an earlier check
     // if stale sockets could otherwise prevent this member from joining.
-    if (this.sessions.size >= capacity) await this.pruneExpired();
-    const previous = [...this.sessions].filter(([, attachment]) => attachment.userId === caller.session.id);
-    if (this.sessions.size - previous.length >= capacity) fail(409, "room_full");
-    const replaced = previous[0]?.[1];
-    const savedPose = await this.identityPose(caller.session.id, caller.membership.pose_json, replaced);
+    if (this.accountCount() >= capacity) await this.pruneExpired();
+    const peers = this.accountSockets(caller.session.id);
+    if (!peers.length && this.accountCount() >= capacity) fail(409, "room_full");
+    const current = peers[0]?.[1];
+    const savedPose = await this.identityPose(caller.session.id, caller.membership.pose_json, current);
     // Preserve the old connection if durable pose storage is unavailable. Each
     // member has one small record, never a history or an 8Hz world-state rewrite.
     await this.persistLivePose(caller.session.id, savedPose);
-    for (const [socket] of previous) this.remove(socket, 1000, "connected in another tab");
+    const sibling = peers.find(([, member]) => member.sessionHash !== caller.context.sessionHash)?.[1];
+    const livePose = { ...savedPose };
+    if (sibling?.pose.animation && sibling.pose.yaw === savedPose.yaw &&
+        savedPose.position.every((n,i) => n === sibling.pose.position[i])) livePose.animation = sibling.pose.animation;
+    for (const [socket, member] of peers) {
+      if (member.sessionHash === caller.context.sessionHash) this.remove(socket, 1000, "connected in another tab");
+      else {
+        member.pose = livePose;
+        socket.serializeAttachment(member);
+      }
+    }
     const pair = this.makePair(), [client, server] = Object.values(pair);
-    const attachment = { userId: caller.session.id, sessionHash: caller.context.sessionHash,
+    const attachment = { userId: caller.session.id, sessionHash: caller.context.sessionHash, connectionId: crypto.randomUUID(),
+      poseVersion: current?.poseVersion ?? 0, minPoseVersion: current?.poseVersion ?? 0, lastPoseSource: current?.lastPoseSource ?? null,
       expiresAt: caller.session.expires_at, avatar: publicAvatar(caller.session), avatarJson: caller.session.avatar_json,
-      pose: { position: [...savedPose.position], yaw: savedPose.yaw }, poseRestoreCommit: this.poseRestoreCommit(), lastSeq: -1,
-      lastPunchAt: replaced?.lastPunchAt ?? -1e15, lastFlinchAt: replaced?.lastFlinchAt ?? -1e15,
-      lastChatAt: Math.max(replaced?.lastChatAt ?? -1e15, this.chatSentAt.get(caller.session.id) ?? -1e15),
-      lastPoseAt: -1e15, lastEditAt: -1e15, lastPingAt: -1e15, lastSeenAt: this.now(), rateWindowAt: this.now(), rateCount: 0 };
+      pose: livePose, poseRestoreCommit: this.poseRestoreCommit(), lastSeq: -1,
+      lastPunchAt: current?.lastPunchAt ?? -1e15, lastFlinchAt: current?.lastFlinchAt ?? -1e15,
+      lastChatAt: Math.max(current?.lastChatAt ?? -1e15, this.chatSentAt.get(caller.session.id) ?? -1e15),
+      lastGatherAt: current?.lastGatherAt ?? current?.gather?.started ?? -1e15,
+      lastPoseAt: -1e15, lastEditAt: current?.lastEditAt ?? -1e15, lastPingAt: -1e15, lastSeenAt: this.now(), rateWindowAt: this.now(), rateCount: 0 };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(attachment);
     this.sessions.set(server, attachment);
-    try { server.send(JSON.stringify({ type: "state", ...await this.snapshot(caller.world, caller.session) })); }
+    try { server.send(JSON.stringify({ type: "state", ...await this.snapshot(caller.world, caller.session, attachment.sessionHash) })); }
     catch (error) { this.remove(server, 1011, "initial state unavailable"); throw error; }
     this.broadcastPresence();
     await this.scheduleAlarm();
     return this.upgradeResponse(client);
   }
   poseRestoreCommit() { return this.state?.restoreCommit ?? null; }
+  accountSockets(userId) {
+    return [...this.sessions].filter(([, member]) => member.userId === userId);
+  }
+  accountCount() {
+    return new Set([...this.sessions.values()].map(member => member.userId)).size;
+  }
+  setAccountTimestamp(userId, field, time) {
+    for (const [peer, member] of this.accountSockets(userId)) {
+      member[field] = time;
+      peer.serializeAttachment(member);
+    }
+  }
   async identityPose(userId, checkpoint = null, attachment = null) {
     const commit = this.poseRestoreCommit(), live = await this.ctx.storage.get(livePoseKey(userId));
     // The existing unique restore commit is also the live-pose epoch. A teacher
@@ -182,24 +216,35 @@ export class SchoolRoom {
       [member.user_id, await this.identityPose(member.user_id, member.pose_json, active.get(member.user_id))])));
   }
   participants() {
-    return [...this.sessions.values()].map((attachment) => ({ ...attachment.avatar, ...attachment.pose, position: [...attachment.pose.position] }));
+    const accounts = new Map();
+    for (const member of this.sessions.values()) {
+      const account = accounts.get(member.userId);
+      if (account) account.connectionCount++;
+      else accounts.set(member.userId, { ...member.avatar, ...member.pose,
+        userId: member.userId, connectionCount: 1, poseVersion: member.poseVersion ?? 0, position: [...member.pose.position] });
+    }
+    return [...accounts.values()];
   }
-  async snapshot(world, session) {
+  async snapshot(world, session, sessionHash = null) {
     if (await this.pruneExpired()) this.broadcastPresence();
     const assets = await all(this.env.DB, "SELECT * FROM school_assets WHERE world_id=? AND status='ready' ORDER BY created_at,rowid", world.id);
     const teacher = managesWorld(world, session);
+    const own = this.accountSockets(session.id).find(([, member]) => member.sessionHash === sessionHash)?.[1];
     const saved = teacher ? await all(this.env.DB, "SELECT id,revision,created_at FROM school_snapshots WHERE world_id=? ORDER BY created_at DESC,id DESC LIMIT 20", world.id) : [];
     return { revision: this.state.revision, restoreCommit: this.poseRestoreCommit(), world: worldPublic(world, teacher),
+      ...(own ? { selfConnectionId: own.connectionId, selfParticipantId: own.userId, poseVersion: own.poseVersion ?? 0 } : {}),
       participants: this.participants(), objects: this.state.objects, assets: assets.map(assetPublic),
       snapshots: saved.map((row) => ({ id: row.id, revision: row.revision, createdAt: row.created_at })) };
   }
   broadcast(message, excludedSocket = null) {
     const data = JSON.stringify(message);
+    let removed = false;
     for (const socket of this.sessions.keys()) {
       if (socket === excludedSocket) continue;
       try { socket.send(data); }
-      catch { this.remove(socket, 1011, "connection lost"); }
+      catch { this.remove(socket, 1011, "connection lost"); removed = true; }
     }
+    if (removed) this.broadcastPresence();
   }
   broadcastPresence() { this.broadcast({ type: "participants", participants: this.participants(), revision: this.state?.revision ?? 0 }); }
   remove(socket, code, reason) {
@@ -209,25 +254,31 @@ export class SchoolRoom {
   async pruneExpired() {
     if (!this.sessions.size) return;
     const now = Math.floor(this.now() / 1000);
-    // At most one session per participant (34 in the shared classroom). Check
-    // revocation, membership and identity together in a single indexed query.
+    // One account can have several login sessions. Keep each D1 statement below
+    // its bound-parameter limit even when a full classroom has multiple devices.
     const hashes = [...this.sessions.values()].map((attachment) => attachment.sessionHash);
-    const rows = await all(this.env.DB, `SELECT s.token_hash,u.id,u.role,u.avatar_json
+    const byHash = new Map();
+    for (let offset = 0; offset < hashes.length; offset += 80) {
+      const chunk = hashes.slice(offset, offset + 80);
+      const rows = await all(this.env.DB, `SELECT s.token_hash,u.id,u.role,u.avatar_json
       FROM school_sessions s JOIN school_users u ON u.id=s.user_id
       JOIN school_members m ON m.user_id=u.id AND m.world_id=?
-      WHERE s.expires_at>? AND s.token_hash IN (${hashes.map(() => "?").join(",")})`, this.state.worldId, now, ...hashes);
-    const byHash = new Map(rows.map((row) => [row.token_hash, row]));
-    let profileChanged = false;
+      WHERE s.expires_at>? AND s.token_hash IN (${chunk.map(() => "?").join(",")})`, this.state.worldId, now, ...chunk);
+      for (const row of rows) byHash.set(row.token_hash, row);
+    }
+    let changed = false;
     for (const [socket, attachment] of this.sessions) {
       const session = byHash.get(attachment.sessionHash);
       const avatar = session?.id === attachment.userId ?
         (sameAvatarProfile(attachment, session) ? attachment.avatar : publicAvatar(session)) : null;
-      if (!avatar || avatar.namePending || !(attachment.expiresAt > now && this.now() - attachment.lastSeenAt <= 60000)) this.remove(socket, 1008, "session expired");
+      if (socket.readyState !== 1 || !avatar || avatar.namePending || !(attachment.expiresAt > now && this.now() - attachment.lastSeenAt <= 60000)) {
+        this.remove(socket, 1008, "session expired"); changed = true;
+      }
       else if (this.refreshAvatar(attachment, session, avatar)) {
-        profileChanged = true; socket.serializeAttachment(attachment);
+        changed = true; socket.serializeAttachment(attachment);
       }
     }
-    return profileChanged;
+    return changed;
   }
   refreshAvatar(attachment, session, avatar) {
     if (sameAvatarProfile(attachment, session)) return false;
@@ -267,8 +318,8 @@ export class SchoolRoom {
       if (now - sentAt >= SCHOOL_CHAT_COOLDOWN_MS) this.chatSentAt.delete(userId);
     }
     this.chatSentAt.set(attachment.userId, now);
-    attachment.lastChatAt = attachment.lastSeenAt = now;
-    socket.serializeAttachment(attachment);
+    attachment.lastSeenAt = now;
+    this.setAccountTimestamp(attachment.userId, "lastChatAt", now);
     const { name, role } = attachment.avatar;
     const packet = { type: "chat", message, name, role };
     socket.send(JSON.stringify({ ...packet, requestId }));
@@ -283,7 +334,7 @@ export class SchoolRoom {
     if (revision !== this.state.revision || restoreCommit !== this.poseRestoreCommit()) fail(409, "stale_revision");
     const work = this.state.objects.find(item => item.id === id);
     if (!work) fail(404, "object_not_found");
-    if (this.now() - (attachment.gather?.started ?? -Infinity) < 5000) fail(429, "gather_rate_limit");
+    if (this.now() - (attachment.lastGatherAt ?? attachment.gather?.started ?? -Infinity) < 5000) fail(429, "gather_rate_limit");
     const author = await first(this.env.DB, `SELECT u.id FROM school_members m JOIN school_users u ON u.id=m.user_id
       WHERE m.world_id=? AND u.id=? AND u.role='student'`, world.id, work.ownerId);
     if (!author) fail(403, "student_work_required");
@@ -291,25 +342,33 @@ export class SchoolRoom {
     if (await this.pruneExpired() || this.sessions.size !== before) this.broadcastPresence();
     if (this.sessions.get(socket) !== attachment || socket.readyState !== 1) return;
     if (attachment.avatar.role !== "teacher") fail(403, "teacher_required");
-    const students = [...this.sessions].filter(([peer, member]) =>
-      peer.readyState === 1 && member.avatar.role === "student");
+    const students = this.participants().filter(member => member.role === "student");
     if (students.length !== count) fail(409, "gather_members_changed");
     // An ephemeral ticket only lives on this teacher socket. No world edit,
     // checkpoint change or queued movement for a student who joins later.
     const ticket = { requestId, started: this.now(), restoreCommit, remaining: [], count, arrived: 0, failed: 0 };
-    for (const [slot, [peer, member]] of students.entries()) {
-      try {
-        peer.send(JSON.stringify({ type: "gather", requestId, id, slot, count, revision, restoreCommit }));
-        ticket.remaining.push(member.userId);
-      } catch { ticket.failed++; this.remove(peer, 1011, "connection lost"); }
+    for (const [slot, student] of students.entries()) {
+      let delivered = false;
+      const message = JSON.stringify({ type: "gather", requestId, id, slot, count, revision, restoreCommit });
+      for (const [peer, member] of this.accountSockets(student.userId)) {
+        try {
+          peer.send(message);
+          member.gatherDeliveries = (member.gatherDeliveries ?? []).filter(item => ticket.started - item.started <= 20000);
+          member.gatherDeliveries.push({ requestId, started: ticket.started, failed: false });
+          peer.serializeAttachment(member);
+          delivered = true;
+        } catch { this.remove(peer, 1011, "connection lost"); }
+      }
+      if (delivered) ticket.remaining.push(student.userId);
+      else ticket.failed++;
     }
     attachment.gather = ticket;
     attachment.lastSeenAt = ticket.started;
-    socket.serializeAttachment(attachment);
+    this.setAccountTimestamp(attachment.userId, "lastGatherAt", ticket.started);
     socket.send(JSON.stringify({ type: "ack", requestId, id, count, failed: ticket.failed }));
     if (ticket.failed) this.broadcastPresence();
   }
-  gatherResult(session, value) {
+  gatherResult(session, value, socket, attachment) {
     if (session.role !== "student" || !validId(value.requestId) || typeof value.arrived !== "boolean") return;
     for (const [teacher, member] of this.sessions) {
       const ticket = member.gather;
@@ -317,6 +376,13 @@ export class SchoolRoom {
           ticket.restoreCommit !== this.poseRestoreCommit() || this.now() - ticket.started > 20000) continue;
       const index = ticket.remaining.indexOf(session.id);
       if (index < 0) continue;
+      const delivery = attachment.gatherDeliveries?.find(item => item.requestId === ticket.requestId);
+      if (!value.arrived && delivery) {
+        delivery.failed = true;
+        socket.serializeAttachment(attachment);
+        if (this.accountSockets(session.id).some(([, member]) =>
+          member.gatherDeliveries?.some(item => item.requestId === ticket.requestId && !item.failed))) continue;
+      }
       ticket.remaining.splice(index, 1);
       if (value.arrived) ticket.arrived++; else ticket.failed++;
       teacher.serializeAttachment(member);
@@ -329,8 +395,13 @@ export class SchoolRoom {
     const time = this.now(), commit = this.poseRestoreCommit();
     if (restoreCommit !== commit || (attachment.poseRestoreCommit ?? null) !== commit ||
         time - (attachment.lastPunchAt ?? -Infinity) < avatarPunchCooldownMs) return;
-    attachment.lastPunchAt = time;
-    socket.serializeAttachment(attachment);
+    this.setAccountTimestamp(attachment.userId, "lastPunchAt", time);
+    // A signed-out device may still look open. A targeted hit is valid if the
+    // account has at least one live, authorized connection at its shared pose.
+    if (requestedTargetId !== undefined) {
+      if (await this.pruneExpired()) this.broadcastPresence();
+      if (this.sessions.get(socket) !== attachment) return;
+    }
 
     let nearest = null, distance = Infinity;
     const now = Math.floor(time / 1000);
@@ -349,18 +420,9 @@ export class SchoolRoom {
     if (nearest) {
       const [peer, target] = nearest;
       if (time - (target.lastFlinchAt ?? -Infinity) >= avatarFlinchCooldownMs) {
-        let authenticated = true;
-        if (requestedTargetId !== undefined) {
-          // A tab can still be visible briefly after its account is signed out.
-          // Confirm the clicked peer has a current membership before a hit.
-          const authorized = await authorizeRoomSession(this.env.DB, this.state.worldId, target.sessionHash, now)
-            .catch(error => { if (error instanceof SchoolError) return null; throw error; });
-          authenticated = authorized?.session.id === target.userId;
-        }
         if (socket.readyState !== 1) return;
-        if (authenticated && peer.readyState === 1) {
-          target.lastFlinchAt = time;
-          peer.serializeAttachment(target);
+        if (peer.readyState === 1) {
+          this.setAccountTimestamp(target.userId, "lastFlinchAt", time);
           targetId = target.userId;
         }
       }
@@ -404,7 +466,7 @@ export class SchoolRoom {
           this.broadcastPresence();
         }
         if (value.type === "gather") { await this.gather(socket, attachment, authorization, value); return; }
-        if (value.type === "gather.result") { this.gatherResult(session, value); return; }
+        if (value.type === "gather.result") { this.gatherResult(session, value, socket, attachment); return; }
         if (value.type === "punch") { await this.punch(socket, attachment, value.restoreCommit, value.targetId); return; }
         if (value.type === "ping") {
           const pingAt = this.now();
@@ -432,19 +494,36 @@ export class SchoolRoom {
           if (!Object.hasOwn(value, "restoreCommit") || value.restoreCommit !== this.poseRestoreCommit()) fail(409, "stale_pose_epoch");
           const pose = validatePose(value);
           if (pose.seq <= attachment.lastSeq) fail(409, "stale_pose");
+          if (Object.hasOwn(value, "poseVersion")) {
+            if (!Number.isSafeInteger(value.poseVersion) || value.poseVersion < 0) fail(400, "invalid_pose");
+            if (value.poseVersion < attachment.minPoseVersion || value.poseVersion > attachment.poseVersion) {
+              socket.send(JSON.stringify({ ...this.posePacket(attachment), correction: true }));
+              return;
+            }
+          } else if (attachment.lastPoseSource && attachment.lastPoseSource !== attachment.connectionId &&
+                     this.accountSockets(attachment.userId).length > 1) {
+            // Older builds continuously sent their local camera pose, even when
+            // idle. Once a peer moves, those unversioned frames can no longer
+            // take control while both devices are online.
+            return;
+          }
           if (this.now() - attachment.lastPoseAt < 100) fail(429, "pose_rate_limit");
           // A successful broadcast must survive socket loss / logout / DO
           // eviction. Do not expose a pose whose durable write was rejected.
           await this.persistLivePose(attachment.userId, pose);
-          attachment.pose = { position: pose.position, yaw: pose.yaw,
+          const currentPose = { position: pose.position, yaw: pose.yaw,
             ...(pose.animation === undefined ? {} : { animation: pose.animation }) };
-          attachment.poseRestoreCommit = this.poseRestoreCommit();
+          const version = attachment.poseVersion + 1;
           attachment.lastSeq = pose.seq; attachment.lastPoseAt = this.now(); attachment.lastSeenAt = this.now();
-          socket.serializeAttachment(attachment);
-          // Visual parts ride the roster updates only. They do not multiply by
-          // participant count and pose frequency on every simulated frame.
-          const { design, ...avatar } = attachment.avatar;
-          this.broadcast({ type: "pose", participant: { ...avatar, ...attachment.pose }, revision: this.state.revision });
+          for (const [peer, member] of this.accountSockets(attachment.userId)) {
+            member.pose = currentPose;
+            member.poseRestoreCommit = this.poseRestoreCommit();
+            member.poseVersion = version;
+            member.lastPoseSource = attachment.connectionId;
+            if (peer !== socket) member.minPoseVersion = version;
+            peer.serializeAttachment(member);
+          }
+          this.broadcast(this.posePacket(attachment));
           return;
         }
         if (!["object.create", "object.update", "object.delete", "object.paint", "object.describe"].includes(value.type) || !validId(value.requestId)) fail(400, "invalid_command");
@@ -457,7 +536,8 @@ export class SchoolRoom {
         }
         if (!Number.isSafeInteger(value.revision) || value.revision !== this.state.revision) fail(409, "stale_revision");
         if (this.now() - attachment.lastEditAt < 250) fail(429, "edit_rate_limit");
-        attachment.lastEditAt = this.now(); attachment.lastSeenAt = this.now(); socket.serializeAttachment(attachment);
+        attachment.lastSeenAt = this.now();
+        this.setAccountTimestamp(attachment.userId, "lastEditAt", this.now());
         if(value.type==='object.create' || value.type==='object.update'){
           if(this.pendingPlacements.has(session.id))fail(429,'edit_rate_limit');
           const current=this.state.objects.find(object=>object.id===value.id);
@@ -501,6 +581,12 @@ export class SchoolRoom {
     }catch(error){
       try{socket.send(JSON.stringify({type:'error',error:error instanceof SchoolError?error.code:'internal_error',requestId:value.requestId,revision:this.state?.revision??0}));}catch{/* closed */}
     }finally{this.pendingPlacements.delete(userId);}
+  }
+  posePacket(member) {
+    // Visual design is already in the roster, and never rides the 8Hz stream.
+    const { design, ...avatar } = member.avatar;
+    return { type: "pose", revision: this.state.revision, sourceConnectionId: member.lastPoseSource,
+      poseVersion: member.poseVersion, participant: { ...avatar, ...member.pose, userId: member.userId, poseVersion: member.poseVersion } };
   }
   async commitEdit(socket,value,session,world,fingerprint,environment) {
     const before=this.state;let ack;
@@ -703,17 +789,21 @@ export class SchoolRoom {
     }
   }
   async notifyRestoredState(poses) {
+    // Restore every active account before producing the first recipient's roster.
+    for (const member of this.sessions.values()) {
+      if (poses[member.userId]) member.pose = poses[member.userId];
+      member.poseRestoreCommit = this.poseRestoreCommit();
+      member.poseVersion = 0;
+      member.minPoseVersion = 0;
+      member.lastPoseSource = null;
+    }
     for (const [socket, attachment] of this.sessions) {
       try {
         const now = Math.floor(this.now() / 1000);
         if (attachment.expiresAt <= now || this.now() - attachment.lastSeenAt > 60000) fail(401, "room_login_required");
         const authorized = await authorizeRoomSession(this.env.DB, this.state.worldId, attachment.sessionHash, now);
-        if (poses[attachment.userId]) {
-          attachment.pose = poses[attachment.userId];
-          attachment.poseRestoreCommit = this.poseRestoreCommit();
-        }
         socket.serializeAttachment(attachment);
-        socket.send(JSON.stringify({ type: "state", ...await this.snapshot(authorized.world, authorized.session) }));
+        socket.send(JSON.stringify({ type: "state", ...await this.snapshot(authorized.world, authorized.session, attachment.sessionHash) }));
       } catch (error) {
         this.remove(socket, error instanceof SchoolError && error.status === 401 ? 1008 : 1011, "restored state unavailable");
       }
