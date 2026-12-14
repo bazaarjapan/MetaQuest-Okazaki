@@ -285,7 +285,8 @@ $('#movement-sound').onchange=changeSound;$('#movement-volume').oninput=changeSo
 document.addEventListener('visibilitychange',()=>{if(document.hidden)movementAudio.stop();});
 const exhibitLabels=createExhibitLabels(scene);
 const workshop = createWorkshop(THREE, { scene, renderer, domElement: renderer.domElement, camera,
-  getEnvironment: stlPlacementEnvironment, getViewPosition: userPosition,
+  getPlacementSurfaces: () => [city, regionGroup, ...scene.children.filter(child => child.userData.stlPlacementSurface)],
+  getViewPosition: userPosition,
   getStation: () => stationPosition, onLocate: locateWorkshopObject,
   schoolClient, isXR: () => state.xr,
   onStartPicking: () => adaptiveUi.close({ restoreFocus: false }),
@@ -1519,9 +1520,8 @@ for (let i = 0; i < 2; i++) {
     }
     if (workshop.getState().canEdit) {
       if (vrWorkshop.getState().picking) {
-        // Placement uses loaded real core/regional terrain, never roofs or a fake plane.
-        const terrainHit = controllerRaycaster.intersectObjects(stlPlacementEnvironment().terrainMeshes, false)[0];
-        if (terrainHit && workshop.moveSelected(terrainHit.point.toArray()).valid) {
+        const hit = workshop.targetOnRay(controllerRaycaster);
+        if (workshop.moveSelected(hit.point.toArray(), Boolean(hit.object)).valid) {
           Promise.resolve(vrWorkshop.activate("picked")).then(accepted => {
             if (accepted) acceptedControllerSelection(controller, source, session);
           }).catch(() => {});

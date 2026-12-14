@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { createSurfaceIndex, validatePlacement, placementFootprint } from "../src/placement.js";
+import { createSurfaceIndex, validatePlacement, placementFootprint, freePlacement } from "../src/placement.js";
 import { safeWorkshopTransform } from "../src/workshop-access.js";
 import { validateTransform } from "../worker/school-room.mjs";
 
@@ -19,6 +19,16 @@ const candidate = (overrides = {}) => ({ positions: cube(), position: [0, 999, 0
 const context = (overrides = {}) => ({ terrain: ground, obstacles: [], bounds: [-20, -20, 20, 20], ...overrides });
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`);
 
+test("free placement preserves the origin and measures the rotated mesh at that height", () => {
+  const item = candidate({position:[12000,83,-13500], rotation:[Math.PI/2,0,0], scale:[2,3,4]});
+  const result = freePlacement(item);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.position, item.position);
+  assert.deepEqual(result.bounds, {min:[11998,79,-13500],max:[12002,87,-13494]});
+  assert.equal(freePlacement({...item, scale:[0,1,1]}).valid, false);
+  assert.equal(freePlacement({...item, positions:new Float32Array(9)}).valid, false);
+  assert.equal(freePlacement({...item, position:[0,Infinity,0]}).valid, false);
+});
 test("placement snaps to trusted ground instead of accepting submitted Y", () => {
   const result = validatePlacement(candidate(), context()); assert.equal(result.valid, true);
   assert.deepEqual(result.position, [0, 3, 0]); assert.deepEqual(result.bounds, { min: [-1, 3, -1], max: [1, 5, 1] });

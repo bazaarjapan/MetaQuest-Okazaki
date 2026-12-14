@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import * as THREE from "three";
 import { createHotbarSlots } from "../src/hotbar-slots.js";
+import { stlTarget } from "../src/stl-target.js";
 const source=(await readFile(new URL("../src/hotbar.js",import.meta.url),"utf8")).replace(/^import .*;\r?\n/gm,"").replace(/^export /gm,"");
 const api=vm.runInNewContext(source+"\n({hotbarSlot,placementScaleFactor})");
 test("number row 1 through 0 maps exactly to ten distinct slots",()=>{
@@ -47,7 +48,11 @@ function harness() {
     getHeldDraft(){return current && !current.committed ? {} : null;},
     async useAsset(){current={id:"draft",assetId:"new-asset",committed:false,editable:true,scale:[1,1,1]};return true;},
     adjustSelected({scaleFactor,position}){adjustments++;current.scale=current.scale.map(v=>v*scaleFactor);if(position)current.position=position;return {valid:true};},
-    moveSelected(){moves++;return {valid:true};},
+    targetOnRay(ray) {
+      const meshes = [...ground, ...obstacles, ...workshop.group.children.filter(mesh => !mesh.userData.isDraft)];
+      return ray.intersectObjects(meshes)[0] ?? { object: null, point: ray.ray.at(5, new THREE.Vector3()) };
+    },
+    moveSelected(position){moves++; current.position=position; return {valid:true};},
     async commitSelected(){commits++;return true;},
     selectObject(){return true;},cancelDraft(){current=null;return true;},async retrieveSelected(){removals++;return true;}};
   class Raycaster extends THREE.Raycaster {
@@ -359,20 +364,32 @@ test("browser number shortcuts with Ctrl, Meta or Alt are not captured",()=>{
   assert.equal(prevented,0); assert.equal(h.calls,0);
 });
 
-test("held STL aims through city buildings but still requires terrain and respects placed works",async()=>{
+test("held STL can be placed with an empty ray, while off-canvas and invalid clicks are ignored",async()=>{
   const h=harness(), event={clientX:400,clientY:300};await h.selectDraft();
-  // Ignore existing fixture object for the unoccluded terrain case.
   h.workshop.group.children=[];
-  await h.hotbar.place(event);assert.equal(h.commits,0);
-  h.setGround([{distance:10}]);assert.equal(h.hotbar.pointerContext(event).mode,"place");
-  h.setObstacles([{distance:5}]);h.workshop.group.children=[{userData:{},distance:4}];
-  await h.hotbar.place(event);assert.equal(h.commits,0);
-  h.workshop.group.children=[{userData:{isDraft:true},distance:4}];
   assert.equal(h.hotbar.pointerContext(event).mode,"place");
   for(const invalid of [{clientX:NaN,clientY:100},{clientX:900,clientY:100}]) {await h.hotbar.place(invalid);assert.equal(h.commits,0);}
   h.setXR(true);assert.equal(h.hotbar.pointerContext(event).mode,"blocked");
   h.setXR(false);h.setEditable(false);assert.equal(h.hotbar.pointerContext(event),null);
   h.setEditable(true);h.workshop.group.children=[];await h.hotbar.place(event);assert.equal(h.commits,1);
+  assert.deepEqual(h.workshop.getState().current.position,[0,0,-5]);
+});
+
+test("a visible roof or a student's placed work receives the ray before the ground",()=>{
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 20, 0), new THREE.Vector3(0, -1, 0));
+  function box(y) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 2, 10), new THREE.MeshBasicMaterial());
+    mesh.position.y=y; mesh.updateMatrixWorld();
+    return mesh;
+  }
+  const grass=box(0), school=box(8), sculpture=box(14), ghost=box(17);
+  ghost.userData.isDraft=true;
+  const landmark=new THREE.Group();landmark.add(school);landmark.updateMatrixWorld();
+  assert.equal(stlTarget(ray,[landmark,grass,ghost]).point.y,9);
+  assert.equal(stlTarget(ray,[landmark,grass,sculpture,ghost]).point.y,15);
+  landmark.visible=false;sculpture.visible=false;
+  assert.equal(stlTarget(ray,[grass,landmark,sculpture,ghost]).point.y,1);
+  assert.equal(stlTarget(ray,[landmark,ghost]).object,null);
 });
 
 test("an avatar owns a short click and cannot turn into an STL placement if the target moves", async () => {

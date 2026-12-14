@@ -52,7 +52,7 @@
         <div class="map-bottom"><span id="status" role="status">準備中</span></div>
         <div id="canvas-hint">ドラッグで回転 · ホイールで拡大</div>
         <div id="ground-pick-controls" hidden>
-          <span id="ground-pick-hint" role="status">作品を置きたい地面を選んでください。</span>
+          <span id="ground-pick-hint" role="status">作品を置きたい場所を選んでください。面のない方向では5m先を選べます。</span>
           <button id="ground-pick-cancel" type="button" aria-describedby="ground-pick-hint">編集に戻る</button>
         </div>
         <div id="rocket-hint" hidden>Z長押し：ロケット · X：停止</div>
@@ -330,6 +330,7 @@
       <details id="workshop-transform" class="workshop-section"><summary>大きさ・回転・配置位置を調整</summary>
       <div class="workshop-fields">
         <label for="object-x">東西X（m）<input id="object-x" type="number" step="0.1"></label>
+        <label for="object-height">高さY（m）<input id="object-height" type="number" step="any"></label>
         <label for="object-z">南北Z（m）<input id="object-z" type="number" step="0.1"></label>
         <label for="object-scale">縮尺（倍率）<input id="object-scale" type="number" min="0.000001" step="0.01" aria-describedby="object-scale-help"></label>
         <label for="object-rx">X軸回転（°）<input id="object-rx" type="number" step="5"></label>
@@ -337,11 +338,11 @@
         <label for="object-rz">Z軸回転（°）<input id="object-rz" type="number" step="5"></label>
       </div>
       <p id="object-scale-help">倍率を入力すると大きさが変わります。マウスで数値欄を左右にドラッグしても調整できます。</p>
-      <p id="object-y">読み込んだ作品の底面を実地面に合わせます。</p>
-      <button id="object-pick">地面を選んで移動</button>
+      <p id="object-y">高さYで作品を置く高さを調整できます。</p>
+      <button id="object-pick">場所を選んで移動</button>
       </details>
       <details class="workshop-help workshop-section"><summary>配置・回収・仕上げの操作ガイド</summary>
-        <p class="workshop-note">下の10枠でSTLを選び、ホイールでサイズ変更、右クリックで配置、右ドラッグで見回せます。設置済みの枠をクリック・タップすると移動・回収・編集を選べます。街の自分の作品を左ボタン0.8秒長押し（またはR）でも回収できます。緑は配置可能、赤は配置不可、黄色は最後のプレビュー（未設置）です。</p>
+        <p class="workshop-note">下の10枠でSTLを選び、ホイールでサイズ変更、右クリックで配置、右ドラッグで見回せます。設置済みの枠をクリック・タップすると移動・回収・編集を選べます。街の自分の作品を左ボタン0.8秒長押し（またはR）でも回収できます。地面、建物、他の作品の表面を選べます。空中を狙うと5m先にプレビューが出ます。</p>
         <p class="workshop-color-note">手持ちの作品は「この場所に配置」でワールドに置きます。置いた作品は「見た目を保存」で色や仕上げを共有できます。大きさや位置も変えたときは「変更を保存」でまとめて共有します。</p>
       </details>
       </div>
@@ -400,7 +401,7 @@
           <summary>PCで移動・見回す</summary>
           <dl data-help-mode="creative">
             <dt>移動を始める</dt><dd>街の画面をクリックし、<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> で前後左右へ。マウスを動かすと見回せます。</dd>
-            <dt>パンチ</dt><dd>近くのアバターを左クリックするか、向いて <kbd>J</kbd> を押します。STLを持っているときは、右クリックでもアバターを狙うとパンチ、地面を狙うと配置になります。</dd>
+            <dt>パンチ</dt><dd>近くのアバターを左クリックするか、向いて <kbd>J</kbd> を押します。STLを持っているときは、右クリックでもアバターを狙うとパンチ、置きたい場所を狙うと配置になります。</dd>
             <dt>全体チャット</dt><dd><kbd>T</kbd> で開き、<kbd>Enter</kbd> で同じワールドの参加者に送信。<kbd>Esc</kbd> で閉じます。</dd>
             <dt>飛ぶ・降りる</dt><dd><kbd>Space</kbd> で上昇、<kbd>Shift</kbd> で下降。<kbd>Z</kbd> 長押しでロケット、<kbd>X</kbd> で空中停止。</dd>
             <dt>メニューを開く</dt><dd><kbd>Esc</kbd> で移動を止めてメニューへ。<kbd>F5</kbd> で一人称と三人称を切り替えます。</dd>
@@ -436,7 +437,7 @@
         </details>
         <h3>作品とワールド</h3>
         <dl class="help-tasks">
-          <dt>作品を置く</dt><dd>「見学」から「自分のSTL作品」を開けます。作品と空いている地面を選び、画面下の「この場所に配置」を押します。<a href="/manual/#stl" target="_blank" rel="noopener">作品の操作手順 ↗</a></dd>
+          <dt>作品を置く</dt><dd>「見学」から「自分のSTL作品」を開けます。作品と置きたい場所を選び、画面下の「この場所に配置」を押します。<a href="/manual/#stl" target="_blank" rel="noopener">作品の操作手順 ↗</a></dd>
           <dt>位置を確かめる</dt><dd>「まちレーダー」の中央が自分です。「見学」の「開始地点に戻る」で駅に戻れます。</dd>
           <dt>動きが重いとき</dt><dd>メニュー上部の画質ボタンから「軽量」を選べます。画質は自分の端末に適用されます。</dd>
         </dl>

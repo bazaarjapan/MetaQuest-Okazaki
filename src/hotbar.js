@@ -142,12 +142,6 @@ export function createHotbar({ workshop, preferenceStorage, getUser, camera, can
     } else pointer.set(0,0);
     camera.updateWorldMatrix(true,false); ray.setFromCamera(pointer,camera); ray.far = 600; return true;
   }
-  function groundHit(event) {
-    if (!cast(event)) return null;
-    const hit = ray.intersectObjects(getEnvironment().terrainMeshes ?? [],false)[0];
-    const obstacle = ray.intersectObjects(workshop.group.children.filter(mesh=>!mesh.userData.isDraft), false)[0];
-    return hit && (!obstacle || obstacle.distance >= hit.distance-.05) ? hit : null;
-  }
   function avatarHit(event) {
     if (!cast(event)) return null;
     const avatar = pickAvatar(ray);
@@ -310,13 +304,17 @@ export function createHotbar({ workshop, preferenceStorage, getUser, camera, can
       // Keep the last ghost while looking; a right-button press must not make
       // the held object appear to vanish. Release revalidates the cursor hit.
       if(canvas.style)canvas.style.cursor="grabbing";
-      report(compactHints() ? "見回し中 · 作品は手元にあります" : "見回し中 · 離して空いている地面を選び、右クリックで配置");
+      report(compactHints() ? "見回し中 · 作品は手元にあります" : "見回し中 · 離して置きたい場所を選び、右クリックで配置");
       return false;
     }
     footprint.visible = false;
     if (canvas.style) canvas.style.cursor = "";
     if (!aiming || pending || state.busy || blocked() || !state.canEdit) return false;
-    const hit = isLooking() ? null : groundHit(event ?? wheel?.event);
+    let hit = null;
+    if (cast(event ?? wheel?.event)) {
+      ray.far = camera.far;
+      hit = workshop.targetOnRay(ray);
+    }
     const draftMesh = workshop.group.children.find(mesh=>mesh.userData.isDraft);
     if (!hit) {
       if(scaleFactor!==1) { workshop.adjustSelected({scaleFactor}); previewFootprint=false; }
@@ -328,36 +326,32 @@ export function createHotbar({ workshop, preferenceStorage, getUser, camera, can
       footprint.visible=retained && previewFootprint;
       footprint.material.color.set("#e4ac38");
       if(canvas.style)canvas.style.cursor="crosshair";
-      report(retained ? "黄色は直前のプレビューです。空いている地面を選んでください" :
-        "作品を持っています。空いている地面を選ぶとプレビューが出ます");
+      report(retained ? "黄色は直前のプレビューです。画面内で配置先を選んでください" :
+        "作品を持っています。画面内で配置先を選ぶとプレビューが出ます");
       return false;
     }
     if(canvas.style) canvas.style.cursor="crosshair";
     if (draftMesh) draftMesh.visible = true;
-    const result = scaleFactor===1 ? workshop.moveSelected(hit.point.toArray()) :
-      workshop.adjustSelected({scaleFactor,position:hit.point.toArray()});
+    const onSurface = Boolean(hit.object), position = hit.point.toArray();
+    const result = scaleFactor===1 ? workshop.moveSelected(position, onSurface) :
+      workshop.adjustSelected({scaleFactor,position,onSurface});
     if (draftMesh) {
       // Full-size translucent ghost is distinct from the solid hand-held copy.
       draftMesh.material.opacity = .22;
       const box = new THREE.Box3().setFromObject(draftMesh), positions = footprint.geometry.attributes.position;
-      // Conform the shadow's grid to the real terrain; no fabricated zero floor.
-      const down = new THREE.Raycaster(); down.ray.direction.set(0,-1,0); down.far = 2500;
-      let complete = true;
+      // Show the footprint of the preview at its actual height, including in the air.
       for (let row=0; row<=4; row++) for (let col=0; col<=4; col++) {
         const x=box.min.x+(box.max.x-box.min.x)*col/4, z=box.min.z+(box.max.z-box.min.z)*row/4;
-        down.ray.origin.set(x,1500,z);
-        const ground = down.intersectObjects(getEnvironment().terrainMeshes ?? [],false)[0];
-        if (!ground) complete = false;
-        positions.setXYZ(row*5+col,x,(ground?.point.y ?? hit.point.y)+.06,z);
+        positions.setXYZ(row*5+col,x,box.min.y+.06,z);
       }
       positions.needsUpdate = true; footprint.geometry.computeBoundingSphere();
-      footprint.material.color.set(result.valid ? "#32cda5" : "#f25353"); footprint.visible = complete;
+      footprint.material.color.set(result.valid ? "#32cda5" : "#f25353"); footprint.visible = result.valid;
     }
     previewToken=draftToken(state); previewFootprint=footprint.visible;
     const size = draftMesh ? new THREE.Box3().setFromObject(draftMesh).getSize(new THREE.Vector3()) : null;
     const dimensions = size ? `幅${size.x.toFixed(1)} × 高さ${size.y.toFixed(1)} × 奥行${size.z.toFixed(1)}m · ` : "";
     report(placementFailure && placementFailure.token===draftToken(state) && performance.now()<placementFailure.until ? placementFailure.message :
-      dimensions + (result.valid ? (compactHints() ? "配置できます · 「STL作品」から配置" : "配置できます · 右クリックで置く · ホイールでサイズ変更") : currentState().message));
+      dimensions + (hit.object ? "" : "空中5m先 · ") + (result.valid ? (compactHints() ? "配置できます · 「STL作品」から配置" : "配置できます · 右クリックで置く · ホイールでサイズ変更") : currentState().message));
     return result.valid;
   }
   async function place(event, targetId = null) {

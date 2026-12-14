@@ -50,6 +50,7 @@ export function createStationLandmark(scene, loadModel, onArchitectureVisible = 
           meshes++;
         }
       });
+      loaded.userData.stlPlacementSurface = true;
       scene.add(loaded);
       model = loaded;
       status = "ready";
