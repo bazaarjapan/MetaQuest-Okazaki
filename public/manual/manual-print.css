@@ -1,0 +1,94 @@
+/* A4 handout. The Web manual supplies the copy, diagrams and navigation. */
+@page {
+  size: A4 portrait;
+  margin: 16mm 15mm 17mm;
+  @top-left {
+    content: "岡崎まちフィールドノート";
+    color: #466359;
+    font: 8pt "Meiryo", sans-serif;
+  }
+  @bottom-left {
+    content: "metaquest001.gigach.net/manual";
+    color: #466359;
+    font: 8pt Arial, sans-serif;
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    color: #466359;
+    font: 8pt Arial, sans-serif;
+  }
+}
+@page :first { @top-left { content: none; } }
+
+@media print {
+  html { font-size: 10.5pt; scroll-behavior: auto; }
+  body { font: 10.5pt/1.48 "Noto Sans JP", "Meiryo", sans-serif; }
+  html, body, main, .chapters { background: white; }
+  *, *::before, *::after { print-color-adjust: exact; }
+  .site-header { position: static; padding: 2mm 0 4mm; }
+  .brand { font-size: 15pt; }
+  .brand small { font-size: 9pt; }
+  .manual-downloads, .finish, .skip, button { display: none !important; }
+  main, .page-grid, .chapters { display: block; width: auto; max-width: none; margin: 0; padding: 0; }
+  .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 10mm; padding: 10mm 0 6mm; }
+  .hero h1 { font-size: 30pt; line-height: 1.3; margin: 2mm 0 4mm; }
+  .hero .lead { font-size: 11pt; }
+  .hero .meta { font-size: 9pt; margin: 4mm 0 0; }
+  .hero .field-drawing { min-height: 58mm; }
+  .role-grid { margin: 2mm 0; gap: 4mm; }
+  .role-card { padding: 4mm; }
+  .role-card h2 { margin: 1mm 0; }
+  .role-card p { font-size: 10pt; }
+  .jump-nav { display: none !important; }
+  .contents {
+    display: grid !important;
+    position: static; grid-template-columns: 1fr 1fr; gap: 0 6mm;
+    width: 100%; max-height: none; margin: 9mm 0 0; padding: 4mm 0;
+    border: 0; border-top: 1px solid #aebfb1; background: none;
+  }
+  .contents .eyebrow { grid-column: 1 / -1; margin: 0 0 2mm; }
+  .contents a { display: block; font-size: 10.5pt; padding: 1.7mm 0; border: 0; border-bottom: 1px solid #d8e2db; }
+  .contents a[download], .contents small { display: none; }
+  .chapter { padding: 0; margin: 0; border: 0; }
+  .chapter + .chapter { margin-top: 5mm; }
+  .chapter .section-label { margin: 0 0 1mm; font-size: 8pt; letter-spacing: .07em; break-after: avoid; }
+  .chapter h2 { font-size: 19pt; margin: 0 0 3mm; line-height: 1.35; }
+  .chapter h3, .chapter .steps h3 { font-size: 11.5pt; line-height: 1.4; margin: 0 0 1mm; }
+  .chapter p, .chapter li, .chapter td, .chapter th { orphans: 2; widows: 2; }
+  .chapter p, .chapter .intro, .chapter .steps p, .chapter .note p, .chapter .callout p,
+  .chapter .return-card p, .details-body, .compact-steps, .plain-list, .lesson-plan ol { font-size: 10.5pt; line-height: 1.48; }
+  .chapter p, .chapter .intro { margin: 0 0 2mm; }
+  .chapter .small, .chapter figcaption { font-size: 9pt; line-height: 1.45; }
+  .steps, .compact-steps, .plain-list { margin: 3mm 0; }
+  .steps > li { padding: 0 0 1mm 9mm; margin-bottom: 2mm; }
+  .steps > li::before { width: 6mm; height: 6mm; font-size: 8.5pt; }
+  .share-box { display: block; margin: 2mm 0; padding: 2mm 3mm; }
+  .share-box a { display: block; overflow-wrap: anywhere; }
+  .note, .callout, .return-card, .lesson-plan { margin: 3mm 0; padding: 3mm; }
+  .two-up { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; margin: 2mm 0; break-inside: avoid; }
+  .two-up .note { margin: 0; }
+  .gesture-grid, .stick-grid { margin: 2mm 0; gap: 3mm; }
+  .gesture-grid > div, .stick-grid > div { padding: 2mm; }
+  .key-map { padding: 3mm; margin: 3mm 0; gap: 4mm; }
+  .placement-figure { max-width: 145mm; margin: 3mm auto; }
+  figure, .note, .callout, .return-card, .lesson-plan, details, .checklist, .steps > li, tr { break-inside: avoid; }
+  figcaption { margin-top: 1mm; }
+  table { width: 100%; margin: 3mm 0; font-size: 10pt; line-height: 1.5; }
+  caption { font-size: 10.5pt; margin: 0 0 1mm; }
+  thead { display: table-header-group; }
+  th, td { padding: 1.6mm 2mm; }
+  kbd { font: bold 9pt/1.45 Arial, sans-serif; min-width: 0; padding: 0 1mm; border-radius: 2px; }
+  details { margin: 2mm 0; }
+  summary { padding: 2mm 3mm 1mm; font-size: 11pt; min-height: 0; }
+  .details-body { padding: 0 3mm 2mm; }
+  .details-body p, .details-body ul, .details-body ol { margin: 0 0 1mm; }
+  .compact-steps li, .plain-list li { padding: 1mm 0; margin: 0; }
+  .checklist { gap: 1.5mm; margin: 3mm 0; }
+  .checklist label { padding: 2mm 3mm; font-size: 10.5pt; }
+  footer { display: block; padding: 2mm 0 0; margin-top: 4mm; font-size: 8.5pt; }
+  footer p { margin: 1mm 0; }
+  footer nav { display: block !important; }
+  footer nav a:not([href="/privacy.html"]):not([href$="/privacy.html"]) { display: none; }
+  #teacher { break-before: page; }
+  #pc table, #quest table { break-inside: avoid; }
+}
