@@ -5,7 +5,7 @@
   @top-left {
     content: "岡崎まちフィールドノート";
     color: #466359;
-    font: 8pt "Meiryo", sans-serif;
+    font: 8pt "BIZ UDPGothic", sans-serif;
   }
   @bottom-left {
     content: "metaquest001.gigach.net/manual";
@@ -22,7 +22,7 @@
 
 @media print {
   html { font-size: 10.5pt; scroll-behavior: auto; }
-  body { font: 10.5pt/1.48 "Noto Sans JP", "Meiryo", sans-serif; }
+  body { font: 10.5pt/1.48 "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif; }
   html, body, main, .chapters { background: white; }
   *, *::before, *::after { print-color-adjust: exact; }
   .site-header { position: static; padding: 2mm 0 4mm; }
@@ -83,7 +83,7 @@
   .details-body { padding: 0 3mm 2mm; }
   .details-body p, .details-body ul, .details-body ol { margin: 0 0 1mm; }
   .compact-steps li, .plain-list li { padding: 1mm 0; margin: 0; }
-  .checklist { gap: 1.5mm; margin: 3mm 0; }
+  .checklist { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5mm; margin: 3mm 0; }
   .checklist label { padding: 2mm 3mm; font-size: 10.5pt; }
   footer { display: block; padding: 2mm 0 0; margin-top: 4mm; font-size: 8.5pt; }
   footer p { margin: 1mm 0; }
