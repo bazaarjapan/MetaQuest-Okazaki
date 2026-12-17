@@ -6,6 +6,15 @@ import { creativeViews, creativeConfig } from '../src/creative-controls.js';
 const root = new URL('../',import.meta.url);
 const manual = await readFile(new URL('public/manual/index.html',root),'utf8');
 
+test('classroom manual offers a public PDF download at a stable address',async()=>{
+  const path='/manual/okazaki-webxr-manual.pdf';
+  const links=[...manual.matchAll(/<a\b[^>]*>/g)].map(match=>match[0]);
+  assert.ok(links.some(link=>link.includes(`href="${path}"`) && /\sdownload(?:\s|=|>)/.test(link)));
+  const bytes=await readFile(new URL('public'+path,root));
+  assert.ok(bytes.subarray(0,5).equals(Buffer.from('%PDF-')));
+  assert.match(bytes.subarray(-32).toString('ascii'),/%%EOF\s*$/);
+});
+
 test('public classroom manual has both roles and complete same-page navigation',()=>{
   assert.match(manual,/<html lang="ja">/);
   assert.equal((manual.match(/<h1\b/g)??[]).length,1);

@@ -12,3 +12,6 @@
   Cache-Control: no-cache
 /region/buildings.json
   Cache-Control: no-cache
+/manual/okazaki-webxr-manual.pdf
+  Content-Disposition: attachment; filename="okazaki-webxr-manual.pdf"
+  Cache-Control: no-cache
